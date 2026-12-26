@@ -363,7 +363,7 @@ kbd {
 .hero-big img { width: 118%; margin: 2% -9% 0; display: block; }
 .hero-title { color: var(--role); font-size: 18px; font-weight: 650; }
 .hero-info h1 { font-size: clamp(44px, 8.6vh, 78px); line-height: 0.95; font-weight: 850; font-stretch: 122%; letter-spacing: -0.03em; margin: 2px 0 20px -0.03em; }
-.skills { display: grid; gap: 14px; }
+.skills { display: grid; gap: 11px; }
 .skill-card { display: flex; gap: 16px; }
 .skill-card h3 { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 700; line-height: 1.2; }
 .skill-card kbd { height: 22px; min-width: 22px; font-size: 12px; }
@@ -430,7 +430,27 @@ kbd {
 .hud.shielded::after { opacity: 1; background: radial-gradient(ellipse at center, transparent 62%, rgba(255, 120, 70, 0.34) 100%); }
 .hud > * { position: absolute; }
 
-.hud-mission { top: 22px; left: 22px; width: 360px; padding: 12px 20px 14px 14px; }
+.hud-corner { top: 18px; left: 22px; width: 330px; display: grid; gap: 8px; }
+.minimap { position: relative; width: 224px; height: 190px; background: rgba(17, 18, 29, 0.8); clip-path: polygon(0 0, calc(100% - 20px) 0, 100% 20px, 100% 100%, 20px 100%, 0 calc(100% - 20px)); }
+.minimap::after { content: ''; position: absolute; inset: 0; border: 2px solid rgba(251, 241, 226, 0.32); pointer-events: none; }
+.minimap canvas { width: 100%; height: 100%; display: block; }
+.map-key { position: absolute; right: 8px; bottom: 7px; }
+.map-key kbd { height: 22px; min-width: 22px; font-size: 12px; }
+.track-timer { position: absolute; left: 2px; right: 38px; bottom: 2px; display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 24px; background: linear-gradient(90deg, var(--role), color-mix(in srgb, var(--role) 60%, transparent)); color: var(--ink); font-size: 14px; font-weight: 700; }
+.track-timer b { margin-left: auto; font-variant-numeric: tabular-nums; }
+.hud-mission { padding: 11px 20px 12px 14px; }
+.bigmap { inset: 0; z-index: 4; display: flex; justify-content: center; align-items: center; gap: 32px; background: rgba(12, 12, 22, 0.8); }
+.bigmap canvas { max-height: 660px; max-width: 760px; clip-path: polygon(0 0, calc(100% - 26px) 0, 100% 26px, 100% 100%, 26px 100%, 0 calc(100% - 26px)); }
+.bigmap aside { width: 270px; }
+.bigmap h2 { font-size: 34px; line-height: 1.05; font-weight: 800; font-stretch: 116%; letter-spacing: -0.02em; }
+.bigmap ul { margin: 20px 0; display: grid; gap: 10px; }
+.bigmap li { display: flex; align-items: center; gap: 13px; }
+.bigmap li i { width: 15px; height: 15px; background: var(--ivory); }
+.bigmap .you { clip-path: polygon(50% 0, 100% 100%, 50% 76%, 0 100%); }
+.bigmap .mission { background: var(--ember); transform: rotate(45deg) scale(0.86); }
+.bigmap .log { background: #f4e3bd; width: 11px; margin: 0 2px; }
+.bigmap .monster { background: var(--danger); clip-path: polygon(0 0, 100% 0, 50% 100%); }
+.bigmap p { margin-top: 12px; color: var(--ivory-2); font-size: 15px; }
 .hud-mission header { display: flex; align-items: center; gap: 10px; font-size: 15px; }
 .hud-mission header b { font-weight: 650; color: var(--ivory-2); }
 .hud-mission header small { margin-left: auto; font-size: 14px; font-weight: 650; color: var(--ember); }
@@ -517,9 +537,9 @@ kbd {
 @keyframes got { 0% { background-color: var(--item); } }
 
 /* Skills */
-.hud-skills { right: 24px; bottom: 22px; display: flex; gap: 12px; align-items: flex-start; }
-.skill { width: 92px; display: grid; justify-items: center; position: relative; text-align: center; }
-.skill .skill-icon { width: 72px; height: 72px; }
+.hud-skills { right: 18px; bottom: 22px; display: flex; gap: 6px; align-items: flex-start; }
+.skill { width: 84px; display: grid; justify-items: center; position: relative; text-align: center; }
+.skill .skill-icon { width: 66px; height: 66px; }
 .skill .skill-icon svg { width: 40px; height: 40px; }
 .skill > kbd { margin-top: -13px; z-index: 1; }
 .skill > span { margin-top: 5px; font-size: 14px; font-weight: 600; line-height: 1.2; text-shadow: var(--shade); }
@@ -550,6 +570,16 @@ kbd {
 .world-marker b { font-weight: 650; }
 .world-marker span { font-size: 13px; color: var(--ivory-2); font-variant-numeric: tabular-nums; }
 .world-marker::after { content: ''; width: 7px; height: 7px; margin-top: 5px; transform: rotate(45deg); background: var(--ivory); }
+/* Tracked targets */
+.track { position: absolute; transform: translate(-50%, -100%); display: grid; justify-items: center; font-size: 14px; white-space: nowrap; text-shadow: var(--shade); }
+.track b { font-weight: 700; font-variant-numeric: tabular-nums; }
+.track img { width: 34px; height: 34px; padding: 3px; background: rgba(17, 18, 29, 0.8); border-bottom: 3px solid var(--c); }
+.track i { width: 14px; height: 14px; margin-bottom: 5px; background: var(--c); }
+.track.mission i { width: 19px; height: 19px; transform: rotate(45deg); box-shadow: 0 0 0 4px rgba(17, 18, 29, 0.7); }
+.track.mission { z-index: 1; }
+.track.mission b { padding: 1px 10px; background: rgba(17, 18, 29, 0.8); color: var(--ember); font-size: 16px; }
+.track.monster i { width: 38px; height: 38px; background: none; border: 3px solid var(--c); clip-path: polygon(0 0, 32% 0, 32% 100%, 68% 100%, 68% 0, 100% 0, 100% 100%, 0 100%); }
+.track.monster b { color: #ff9a88; }
 .world-marker.ping b { color: var(--ember); }
 .world-marker.ping::after { background: var(--ember); }
 .world-marker.downed b, .world-marker.downed span { color: #ffb4a2; }

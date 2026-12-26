@@ -13,6 +13,9 @@ import {
 import { ENDING_SCRIPTS, LORE_LOGS, PROLOGUE, STAGE_TITLES } from '../world/LoreLogsData';
 import { INVENTORY_SLOTS, ITEMS } from '../items/ItemDefs';
 import type { GameArt } from '../render/Icons';
+import type { PhysicsWorld } from '../core/PhysicsAABB';
+import type { TrackTarget } from '../items/Tracking';
+import { MapFrame, MapView } from './MapView';
 import { GLYPH, SKILL_GLYPH } from './glyphs';
 import { ModalKind } from '../world/StageTypes';
 
@@ -23,6 +26,7 @@ export function escapeHtml(text: string): string {
 const GRAPHICS_LABEL: Record<GraphicsQuality, string> = { auto: 'Otomatis', high: 'Tinggi', light: 'Ringan' };
 const REAGENT_LABEL: Record<string, string> = { CYAN: 'Sian-Lumut', SULFUR: 'Sulfur-Merapi', VIOLET: 'Isotop-Ungu' };
 
+const SKILL_KEYS = ['Q', 'R', 'Z'] as const;
 const key = (k: string) => `<kbd>${k}</kbd>`;
 
 /** Stage scripts write prompts as "[Tahan E] Lakukan sesuatu >>"; the HUD shows a key cap and plain text. */
@@ -40,7 +44,7 @@ export type SettingsPatch = Partial<Pick<SaveData, 'graphics' | 'sensitivity' | 
 export interface HudState {
   me: PlayerNetState;
   staminaPct: number;
-  skillCooldown: [number, number];
+  skillCooldown: [number, number, number];
   selectedSlot: number;
   snapshot: WorldSnapshot;
   promptText: string | null;
@@ -81,6 +85,8 @@ export class GameUI {
   private lastHtml: Record<string, string> = {};
   private latestFlags: WorldSnapshot['flags'] | null = null;
   private art: GameArt | null = null;
+  private map = new MapView();
+  private bigMap = false;
   private pauseEl: HTMLElement | null = null;
   private pausedAt = 0;
   private lastInv: string[] = [];
@@ -113,6 +119,7 @@ export class GameUI {
 
   setArt(art: GameArt): void {
     this.art = art;
+    this.map.setIcons(art.items);
   }
 
   private portrait(role: ScientistRole): string {
@@ -261,6 +268,8 @@ export class GameUI {
       [key('Shift'), 'Lari. Berisik, dan memakai stamina'],
       [`${key('Ctrl')}${key('C')}`, 'Mengendap, hampir tanpa suara'],
       [`${key('Q')}${key('R')}`, 'Dua skill khas karaktermu'],
+      [key('Z'), 'Lacak target misi dan barang sesuai keahlianmu'],
+      [key('M'), 'Peta besar'],
       [`${key('1')}–${key('5')}`, 'Pilih item. Scroll mouse juga bisa'],
       [key('Klik kiri'), 'Pakai, lempar, atau pukul dengan item di tangan'],
       [key('G'), 'Jatuhkan item'],
@@ -326,13 +335,13 @@ export class GameUI {
         </button>`;
     }).join('');
 
-    const skill = (i: 0 | 1) => {
+    const skill = (i: 0 | 1 | 2) => {
       const k = mine.skills[i];
       return `
         <div class="skill-card">
           <div class="skill-icon">${SKILL_GLYPH[k.id]}</div>
           <div>
-            <h3>${k.name} ${key(i === 0 ? 'Q' : 'R')}</h3>
+            <h3>${k.name} ${key(SKILL_KEYS[i])}</h3>
             <p>${k.desc}</p>
             <p class="cost">${k.batteryCost > 0 ? `${k.batteryCost} baterai, ` : ''}jeda ${k.cooldownSec} detik</p>
           </div>
@@ -371,7 +380,7 @@ export class GameUI {
           <div class="hero-info">
             <p class="hero-title">${mine.title}</p>
             <h1>${mine.codeName}</h1>
-            <div class="skills">${skill(0)}${skill(1)}</div>
+            <div class="skills">${skill(0)}${skill(1)}${skill(2)}</div>
             <p class="passive"><b>Pasif</b> ${mine.passiveDesc}</p>
             <div class="loadout"><b>Bawaan</b>${mine.startItems.map((id) => `<span>${this.art ? `<img src="${this.art.items[id]}" alt="" />` : ''}${ITEMS[id].name}</span>`).join('')}</div>
           </div>
@@ -568,6 +577,7 @@ export class GameUI {
     this.chatOpen = false;
     this.lastHtml = {};
     this.lastInv = [];
+    this.bigMap = false;
     const stTitle = STAGE_TITLES[stageIndex]?.name ?? `Stage ${stageIndex}`;
     this.merapiDeg = (MOODS[STAGE_MOOD[stageIndex] ?? 'senja'].merapiAzimuth * 180) / Math.PI;
     this.merapiVisible = !MOODS[STAGE_MOOD[stageIndex] ?? 'senja'].indoor;
@@ -576,11 +586,28 @@ export class GameUI {
 
     this.root.innerHTML = `
       <div class="hud" id="hud">
+        <div class="hud-corner">
+        <div class="minimap"><canvas id="hud-map" width="400" height="340"></canvas><span class="map-key">${key('M')}</span><div id="hud-track" class="track-timer hidden"></div></div>
         <section class="hud-mission panel">
           <header><span class="stage-no">${stageIndex}</span><b>${stTitle}</b>${roomCode === 'SOLO' ? '' : `<small>${escapeHtml(roomCode)}</small>`}</header>
           <p id="hud-obj" class="obj"></p>
           <p id="hud-sub" class="obj-sub"></p>
         </section>
+        </div>
+        <div id="hud-bigmap" class="bigmap hidden">
+          <canvas id="hud-bigmap-c"></canvas>
+          <aside>
+            <h2>${stTitle}</h2>
+            <ul>
+              <li><i class="you"></i>Kamu</li>
+              <li><i class="mission"></i>Target misi</li>
+              <li><i class="log"></i>Dokumen</li>
+              <li><i class="monster"></i>Monster</li>
+            </ul>
+            <p>Tekan ${key('Z')} untuk melacak. Hasilnya juga muncul di peta rekanmu.</p>
+            <p>${key('M')} Tutup peta</p>
+          </aside>
+        </div>
 
         <canvas id="hud-compass" class="hud-compass" width="720" height="72" aria-hidden="true"></canvas>
         <div id="hud-alert" class="hud-alert hidden" role="alert"></div>
@@ -627,6 +654,9 @@ export class GameUI {
     const el = (id: string) => document.getElementById(id)!;
     this.hudEls = {
       hud: el('hud'),
+      map: el('hud-map'),
+      track: el('hud-track'),
+      bigmap: el('hud-bigmap'),
       obj: el('hud-obj'),
       sub: el('hud-sub'),
       compass: el('hud-compass'),
@@ -783,7 +813,7 @@ export class GameUI {
     this.setHtml(
       'skills',
       meta.skills
-        .map((k, i) => `<div class="skill"><div class="skill-icon">${SKILL_GLYPH[k.id]}<div class="sweep"></div><b class="cd"></b></div>${key(i === 0 ? 'Q' : 'R')}<span>${k.name}</span></div>`)
+        .map((k, i) => `<div class="skill"><div class="skill-icon">${SKILL_GLYPH[k.id]}<div class="sweep"></div><b class="cd"></b></div>${key(SKILL_KEYS[i])}<span>${k.name}</span></div>`)
         .join('')
     );
     meta.skills.forEach((k, i) => {
@@ -843,6 +873,30 @@ export class GameUI {
           ? `<b>Senter</b><p>${me.flashlightOn ? 'Menyala' : 'Mati'}</p>`
           : ''
     );
+  }
+
+  loadMap(stage: number, physics: PhysicsWorld): void {
+    this.map.load(stage, physics);
+    const c = document.getElementById('hud-bigmap-c') as HTMLCanvasElement;
+    c.width = Math.round((physics.boundsHalfX + 1.2) * 2 * 8);
+    c.height = Math.round((physics.boundsHalfZ + 1.2) * 2 * 8);
+  }
+
+  setBigMap(open: boolean): void {
+    this.bigMap = open;
+    this.hudEls.bigmap?.classList.toggle('hidden', !open);
+  }
+
+  updateMap(frame: MapFrame, timeSec: number, active: { name: string; left: number } | null): void {
+    if (this.activeScreen !== 'hud' || !this.hudEls.map) return;
+    this.map.drawMini(this.hudEls.map as HTMLCanvasElement, frame, timeSec);
+    if (this.bigMap) this.map.drawFull(document.getElementById('hud-bigmap-c') as HTMLCanvasElement, frame, timeSec);
+    this.hudEls.track.classList.toggle('hidden', !active);
+    if (active) this.setHtml('track', `${active.name}<b>${Math.ceil(active.left)}</b>`);
+  }
+
+  trackIcon(t: TrackTarget): string {
+    return t.item && this.art ? `<img src="${this.art.items[t.item]}" alt="" />` : '<i></i>';
   }
 
   /** Horizon strip: 120 degrees of bearing with Merapi marked where it actually stands. */

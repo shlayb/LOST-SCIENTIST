@@ -34,6 +34,8 @@ import { addItem, canTake, cloneInventory, emptyInventory, Inventory, INVENTORY_
 import { renderArt } from '../render/Icons';
 import { animatePickup, buildItemModel, buildPickup, CarryId } from '../render/ItemModels';
 import { USE_TIMING, ViewModel } from '../render/ViewModel';
+import { TRACK, TrackTarget, trackTargets } from '../items/Tracking';
+import { TrackFx } from '../render/TrackFx';
 import { buildDeployVisual } from '../render/Deployables';
 import { createGhostMaterial, createGlowMaterial, GhostMaterial } from '../render/SurfaceMaterial';
 import { escapeHtml, GameUI } from '../ui/GameUI';
@@ -133,7 +135,14 @@ export class GameApp {
   private localFlashlight = true;
   private localStamina = 100;
   private localMaxStamina = 100;
-  private skillCooldown: [number, number] = [0, 0];
+  private skillCooldown: [number, number, number] = [0, 0, 0];
+  /** Running tracking skills, own and teammates'. Only the caster sees the effect in the world. */
+  private tracks = new Map<ScientistRole, { left: number; own: boolean }>();
+  private trackFx = new TrackFx();
+  private trackPath: [number, number][] = [];
+  private trackPathAge = 0;
+  private trackCache: TrackTarget[] = [];
+  private mapOpen = false;
   private velY = 0;
   private grounded = true;
   private coyote = 0;
@@ -579,6 +588,11 @@ export class GameApp {
           break;
         }
 
+        case 'TEAM_TRACK': {
+          this.beginTrack(msg.role, msg.senderId, msg.senderName);
+          break;
+        }
+
         case 'USE_ITEM': {
           if (!this.isHostAuthority()) return;
           const actor = this.hostPlayers.get(senderId);
@@ -756,7 +770,7 @@ export class GameApp {
     const myRole = this.lobbyPlayers[myIndex]?.role ?? 'physicist';
     this.localMaxStamina = ROLE_META[myRole].maxStamina;
     this.localStamina = this.localMaxStamina;
-    this.skillCooldown = [0, 0];
+    this.skillCooldown = [0, 0, 0];
     this.velY = 0;
     this.grounded = true;
     this.selectedSlot = 0;
@@ -787,7 +801,14 @@ export class GameApp {
 
     this.phase = 'playing';
     this.input.uiBlocking = false;
+    this.tracks.clear();
+    this.trackFx = new TrackFx();
+    this.scene.add(this.trackFx.group);
+    this.trackPath = [];
+    this.trackCache = [];
+    this.mapOpen = false;
     this.ui.mountInGameHUD(stageIndex, this.peer.roomCode);
+    this.ui.loadMap(stageIndex, this.physics);
 
     const stMeta = STAGE_TITLES[stageIndex];
     if (stMeta) {
@@ -859,6 +880,82 @@ export class GameApp {
     this.peer.broadcastFromHost({ type: 'FX_EVENT', fx, pos });
   }
 
+  private beginTrack(role: ScientistRole, senderId: string, senderName: string): void {
+    const own = senderId === this.peer.localId;
+    this.tracks.set(role, { left: TRACK[role].seconds, own });
+    this.trackPathAge = 99;
+    this.audio.playTrack(ROLE_META[role].skills[2].id);
+    if (own) this.scanPulse = Math.max(this.scanPulse, 0.6);
+    else this.ui.toast(`${senderName} membagikan ${ROLE_META[role].skills[2].name} ke petamu`);
+  }
+
+  /** Advances tracking skills: finds targets, lays the trail and feeds both maps. */
+  private updateTracking(dt: number, timeSec: number, snap: WorldSnapshot): void {
+    const me = this.getMySnapshotPlayer();
+    if (!me || !this.activeStage) return;
+    const items = this.activeStage.interactables;
+    const seen = new Map<string, TrackTarget>();
+    let own: ScientistRole | null = null;
+    let ownLeft = 0;
+    let ownTargets: TrackTarget[] = [];
+    for (const [role, t] of this.tracks) {
+      t.left -= dt;
+      if (t.left <= 0) {
+        this.tracks.delete(role);
+        continue;
+      }
+      const list = trackTargets(role, items, snap, me);
+      for (const x of list) seen.set(x.id, x);
+      if (t.own) {
+        own = role;
+        ownLeft = t.left;
+        ownTargets = list;
+      }
+    }
+
+    // Maya and Sari are led along a walkable route to the nearest mission target
+    this.trackPathAge += dt;
+    if (own === 'engineer' || own === 'biochemist') {
+      if (this.trackPathAge > 0.9) {
+        this.trackPathAge = 0;
+        const { x, z } = this.localPos;
+        const goal = ownTargets
+          .filter((t) => t.kind === 'mission')
+          .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z))[0];
+        this.trackPath = goal ? this.physics.findPath(x, z, goal.x, goal.z) : [];
+        this.trackFx.setPath(this.trackPath, (px, pz) => this.physics.getGroundInfo(px, pz).y);
+      }
+    } else {
+      this.trackPath = [];
+    }
+    this.trackFx.update(own, ownTargets, timeSec, ownLeft);
+    this.trackCache = ownTargets;
+
+    const nearby = items
+      .filter((i) => i.pickup && !snap.flags[i.id] && !seen.has(i.id) && Math.hypot(i.x - this.localPos.x, i.z - this.localPos.z) < 13)
+      .map((i) => ({ x: i.x, z: i.z, css: ITEMS[i.pickup!].css }));
+    for (const d of snap.drops) {
+      if (!seen.has(d.id) && Math.hypot(d.x - this.localPos.x, d.z - this.localPos.z) < 13) nearby.push({ x: d.x, z: d.z, css: ITEMS[d.item].css });
+    }
+    this.ui.updateMap(
+      {
+        x: this.localPos.x,
+        z: this.localPos.z,
+        yaw: this.input.yaw,
+        color: ROLE_META[me.role].cssColor,
+        mates: snap.players
+          .filter((p) => p.id !== me.id)
+          .map((p) => ({ x: p.x, z: p.z, yaw: p.yaw, color: ROLE_META[p.role].cssColor, name: p.name, downed: p.downed })),
+        targets: [...seen.values()],
+        nearby,
+        pings: this.pingMarkers.map((p) => ({ x: p.x, z: p.z })),
+        path: this.trackPath
+      },
+      timeSec,
+      own ? { name: ROLE_META[own].skills[2].name, left: ownLeft } : null
+    );
+  }
+
   private stunAround(x: number, z: number, radius: number, seconds: number, pushStalker = 0): void {
     for (const m of this.hostMonsters) {
       const d = Math.hypot(m.x - x, m.z - z);
@@ -880,7 +977,7 @@ export class GameApp {
     }
   }
 
-  private hostExecuteSkill(actor: PlayerNetState, slot: 0 | 1, origin: [number, number, number], yaw: number, value = 0): void {
+  private hostExecuteSkill(actor: PlayerNetState, slot: 0 | 1 | 2, origin: [number, number, number], yaw: number, value = 0): void {
     const skill = ROLE_META[actor.role].skills[slot];
     if (actor.battery < skill.batteryCost) return;
     actor.battery = Math.max(0, actor.battery - skill.batteryCost);
@@ -936,6 +1033,16 @@ export class GameApp {
         this.emitFxAll('emp', origin);
         this.stunAround(x, z, 9.5, 5, 8);
         break;
+      case 'track_quantum':
+      case 'track_circuit':
+      case 'track_scent':
+      case 'track_archive':
+      case 'track_tactical': {
+        const msg = { type: 'TEAM_TRACK', role: actor.role, senderId: actor.id, senderName: actor.name } as const;
+        this.beginTrack(msg.role, msg.senderId, msg.senderName);
+        this.peer.broadcastFromHost(msg);
+        break;
+      }
       case 'shield':
         actor.shield = 5;
         this.emitFxAll('shield', origin);
@@ -1312,6 +1419,10 @@ export class GameApp {
         this.ui.toggleChatInput(true);
         return;
       }
+      if (this.input.consumePress('KeyM')) {
+        this.mapOpen = !this.mapOpen;
+        this.ui.setBigMap(this.mapOpen);
+      }
       if (this.input.consumePress('KeyV')) {
         const px = this.localPos.x - Math.sin(this.input.yaw) * 6;
         const pz = this.localPos.z - Math.cos(this.input.yaw) * 6;
@@ -1328,6 +1439,7 @@ export class GameApp {
       if (!me.downed) {
         if (this.input.consumePress('KeyQ')) this.castSkill(0, me);
         if (this.input.consumePress('KeyR')) this.castSkill(1, me);
+        if (this.input.consumePress('KeyZ')) this.castSkill(2, me);
         this.updateHotbar(me);
       }
     }
@@ -1335,6 +1447,7 @@ export class GameApp {
 
     this.skillCooldown[0] = Math.max(0, this.skillCooldown[0] - dt);
     this.skillCooldown[1] = Math.max(0, this.skillCooldown[1] - dt);
+    this.skillCooldown[2] = Math.max(0, this.skillCooldown[2] - dt);
 
     // Movement & Stamina
     let fwd = 0;
@@ -1600,11 +1713,11 @@ export class GameApp {
     const c = this.view.camera.position;
     const d = this.aimDir();
     this.peer.sendToHost({ type: 'USE_ITEM', slot: u.slot, origin: [c.x, c.y - 0.1, c.z], dir: [d.x, d.y, d.z] });
-    if (u.id === 'crystal') this.skillCooldown = [0, 0];
+    if (u.id === 'crystal') this.skillCooldown = [0, 0, 0];
     if (u.id === 'jamu' || u.id === 'kopi') this.localStamina = this.localMaxStamina;
   }
 
-  private castSkill(slot: 0 | 1, me: PlayerNetState): void {
+  private castSkill(slot: 0 | 1 | 2, me: PlayerNetState): void {
     const skill = ROLE_META[me.role].skills[slot];
     if (this.skillCooldown[slot] > 0) return;
     if (me.battery < skill.batteryCost) {
@@ -2038,6 +2151,8 @@ export class GameApp {
       this.scanBeaconGroup.clear();
     }
 
+    this.updateTracking(dt, timeSec, snap);
+
     // 6. Update 3D Floating Teammate & Ping DOM Markers
     this.updateFloatingDOMMarkers(snap);
   }
@@ -2093,6 +2208,18 @@ export class GameApp {
       } else {
         html += `<div class="world-marker" ${at}><b>${escapeHtml(p.name)}</b><span>${Math.round(dist)} m</span></div>`;
       }
+    }
+
+    // Tracked targets: nearest few, mission first
+    const tracked = this.trackCache
+      .map((t) => ({ t, dist: Math.hypot(t.x - this.localPos.x, t.z - this.localPos.z) }))
+      .sort((a, b) => Number(b.t.kind === 'mission') - Number(a.t.kind === 'mission') || a.dist - b.dist)
+      .slice(0, 9);
+    for (const { t, dist } of tracked) {
+      if (dist < 1.6) continue;
+      const proj = this.view.projectToScreen(new THREE.Vector3(t.x, t.y + (t.kind === 'monster' ? 1.1 : 0.55), t.z));
+      if (!proj.visible) continue;
+      html += `<div class="track ${t.kind}" style="left:${proj.x}px;top:${proj.y}px;--c:${t.css}">${this.ui.trackIcon(t)}<b>${t.kind === 'mission' || dist < 14 ? `${t.label} ` : ''}${Math.round(dist)} m</b></div>`;
     }
 
     for (const pm of this.pingMarkers) {

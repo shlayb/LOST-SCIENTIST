@@ -208,6 +208,112 @@ export class PhysicsWorld {
     return true;
   }
 
+  /**
+   * Walkable route between two points on a 1 m grid, or a straight line when there is none.
+   * Height matters: a ledge can only be reached by its stairs.
+   */
+  findPath(ax: number, az: number, bx: number, bz: number): [number, number][] {
+    const hx = Math.ceil(this.boundsHalfX);
+    const hz = Math.ceil(this.boundsHalfZ);
+    const w = hx * 2 + 1;
+    const h = hz * 2 + 1;
+    const clampCell = (x: number, z: number) =>
+      Math.min(h - 1, Math.max(0, Math.round(z) + hz)) * w + Math.min(w - 1, Math.max(0, Math.round(x) + hx));
+    const start = clampCell(ax, az);
+    const goal = clampCell(bx, bz);
+
+    const ground = new Float32Array(w * h).fill(NaN);
+    const solid = new Uint8Array(w * h);
+    const visit = (i: number) => {
+      if (!Number.isNaN(ground[i])) return;
+      const x = (i % w) - hx;
+      const z = Math.floor(i / w) - hz;
+      const y = this.getGroundInfo(x, z).y;
+      ground[i] = y;
+      for (const c of this.colliders) {
+        if (c.enabled && c.maxY > y + 0.5 && c.minY < y + 1.5 && x > c.minX - 0.4 && x < c.maxX + 0.4 && z > c.minZ - 0.4 && z < c.maxZ + 0.4) {
+          solid[i] = 1;
+          break;
+        }
+      }
+    };
+
+    const cost = new Float32Array(w * h).fill(Infinity);
+    const from = new Int32Array(w * h).fill(-1);
+    const heap: [number, number][] = [];
+    const push = (f: number, i: number) => {
+      heap.push([f, i]);
+      let k = heap.length - 1;
+      while (k > 0) {
+        const p = (k - 1) >> 1;
+        if (heap[p][0] <= heap[k][0]) break;
+        [heap[p], heap[k]] = [heap[k], heap[p]];
+        k = p;
+      }
+    };
+    const pop = (): number => {
+      const top = heap[0][1];
+      const last = heap.pop()!;
+      if (heap.length) {
+        heap[0] = last;
+        let k = 0;
+        for (;;) {
+          const l = k * 2 + 1;
+          if (l >= heap.length) break;
+          const m = l + 1 < heap.length && heap[l + 1][0] < heap[l][0] ? l + 1 : l;
+          if (heap[k][0] <= heap[m][0]) break;
+          [heap[k], heap[m]] = [heap[m], heap[k]];
+          k = m;
+        }
+      }
+      return top;
+    };
+    const gx = goal % w;
+    const gz = Math.floor(goal / w);
+    const left = (i: number) => Math.hypot((i % w) - gx, Math.floor(i / w) - gz);
+
+    visit(start);
+    cost[start] = 0;
+    push(left(start), start);
+    while (heap.length) {
+      const i = pop();
+      if (i === goal) break;
+      const cx = i % w;
+      const cz = Math.floor(i / w);
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dz) continue;
+          const nx = cx + dx;
+          const nz = cz + dz;
+          if (nx < 0 || nz < 0 || nx >= w || nz >= h) continue;
+          const n = nz * w + nx;
+          visit(n);
+          // Targets often sit inside their own collider, so the last step may enter it
+          if ((solid[n] && left(n) > 1.8) || Math.abs(ground[n] - ground[i]) > 0.75) continue;
+          if (dx && dz) {
+            // No cutting corners
+            const s1 = cz * w + nx;
+            const s2 = nz * w + cx;
+            visit(s1);
+            visit(s2);
+            if ((solid[s1] || solid[s2]) && left(n) > 1.8) continue;
+          }
+          const c = cost[i] + (dx && dz ? 1.414 : 1);
+          if (c < cost[n]) {
+            cost[n] = c;
+            from[n] = i;
+            push(c + left(n), n);
+          }
+        }
+      }
+    }
+    if (goal !== start && from[goal] < 0) return [[ax, az], [bx, bz]];
+    const out: [number, number][] = [[bx, bz]];
+    for (let i = from[goal]; i >= 0 && i !== start; i = from[i]) out.push([(i % w) - hx, Math.floor(i / w) - hz]);
+    out.push([ax, az]);
+    return out.reverse();
+  }
+
   isInCover(x: number, z: number): boolean {
     for (const c of this.covers) {
       if (x >= c.minX && x <= c.maxX && z >= c.minZ && z <= c.maxZ) return true;

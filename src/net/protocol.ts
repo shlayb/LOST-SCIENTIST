@@ -12,7 +12,12 @@ export type SkillId =
   | 'decoy'
   | 'rewind'
   | 'emp'
-  | 'shield';
+  | 'shield'
+  | 'track_quantum'
+  | 'track_circuit'
+  | 'track_scent'
+  | 'track_archive'
+  | 'track_tactical';
 
 export interface SkillDefinition {
   id: SkillId;
@@ -28,8 +33,8 @@ export interface RoleDefinition {
   title: string;
   colorHex: number;
   cssColor: string;
-  /** Q and R, in that order. */
-  skills: [SkillDefinition, SkillDefinition];
+  /** Q, R and Z, in that order. Z always tracks what the team needs. */
+  skills: [SkillDefinition, SkillDefinition, SkillDefinition];
   passiveDesc: string;
   startItems: ItemId[];
   maxBattery: number;
@@ -45,7 +50,8 @@ export const ROLE_META: Record<ScientistRole, RoleDefinition> = {
     cssColor: '#7fc4e6',
     skills: [
       { id: 'scan', name: 'Chrono-Scanner', desc: 'Gelombang 28 m yang menandai misi, arsip, dan monster menembus dinding.', batteryCost: 8, cooldownSec: 8 },
-      { id: 'blink', name: 'Langkah Fase', desc: 'Melesat 8 m ke arah pandangan dalam sekejap.', batteryCost: 10, cooldownSec: 9 }
+      { id: 'blink', name: 'Langkah Fase', desc: 'Melesat 8 m ke arah pandangan dalam sekejap.', batteryCost: 10, cooldownSec: 9 },
+      { id: 'track_quantum', name: 'Resonansi Takion', desc: 'Pilar cahaya muncul di atas target misi dan Kristal Takion, terlihat dari mana saja.', batteryCost: 5, cooldownSec: 22 }
     ],
     passiveDesc: 'Distorsi waktu berkurang 35%',
     startItems: ['scanner', 'crystal'],
@@ -60,7 +66,8 @@ export const ROLE_META: Record<ScientistRole, RoleDefinition> = {
     cssColor: '#f0894a',
     skills: [
       { id: 'overcharge', name: 'Plasma Overcharge', desc: 'Mengisi 28 baterai untukmu dan rekan dalam radius 7 m.', batteryCost: 0, cooldownSec: 24 },
-      { id: 'tesla', name: 'Menara Tesla', desc: 'Memasang menara yang menyetrum monster di radius 7 m selama 15 detik.', batteryCost: 22, cooldownSec: 26 }
+      { id: 'tesla', name: 'Menara Tesla', desc: 'Memasang menara yang menyetrum monster di radius 7 m selama 15 detik.', batteryCost: 22, cooldownSec: 26 },
+      { id: 'track_circuit', name: 'Jejak Arus', desc: 'Aliran listrik di tanah menuntunmu ke target misi, serta menandai baterai, linggis, dan alat elektronik.', batteryCost: 5, cooldownSec: 22 }
     ],
     passiveDesc: 'Memperbaiki 2x lebih cepat, baterai 125',
     startItems: ['crowbar', 'battery'],
@@ -75,7 +82,8 @@ export const ROLE_META: Record<ScientistRole, RoleDefinition> = {
     cssColor: '#8fc97a',
     skills: [
       { id: 'medmist', name: 'Kabut Medis', desc: 'Memulihkan 38 nyawa tim, membersihkan spora, dan membangunkan yang tumbang.', batteryCost: 14, cooldownSec: 16 },
-      { id: 'cloak', name: 'Kamuflase Spora', desc: 'Kamu dan rekan di dekatmu tak terdeteksi monster selama 7 detik.', batteryCost: 16, cooldownSec: 24 }
+      { id: 'cloak', name: 'Kamuflase Spora', desc: 'Kamu dan rekan di dekatmu tak terdeteksi monster selama 7 detik.', batteryCost: 16, cooldownSec: 24 },
+      { id: 'track_scent', name: 'Penciuman Spora', desc: 'Kunang-kunang spora terbang menuju target misi, serta menandai P3K, jamu, dan kopi.', batteryCost: 5, cooldownSec: 22 }
     ],
     passiveDesc: 'Kebal spora, membangunkan rekan 2,5x lebih cepat',
     startItems: ['medkit', 'jamu'],
@@ -90,7 +98,8 @@ export const ROLE_META: Record<ScientistRole, RoleDefinition> = {
     cssColor: '#e8bc54',
     skills: [
       { id: 'decoy', name: 'Hologram Umpan', desc: 'Memasang kembaran hologram yang memancing semua monster selama 10 detik.', batteryCost: 10, cooldownSec: 14 },
-      { id: 'rewind', name: 'Putar Balik', desc: 'Kembali ke posisi dan nyawamu 4 detik yang lalu.', batteryCost: 14, cooldownSec: 18 }
+      { id: 'rewind', name: 'Putar Balik', desc: 'Kembali ke posisi dan nyawamu 4 detik yang lalu.', batteryCost: 14, cooldownSec: 18 },
+      { id: 'track_archive', name: 'Peta Arsip', desc: 'Membuka letak semua dokumen, peti, dan barang di stage ini pada peta.', batteryCost: 5, cooldownSec: 22 }
     ],
     passiveDesc: 'Meretas 2x lebih cepat, bisa membaca petunjuk puzzle',
     startItems: ['petasan', 'flare'],
@@ -105,7 +114,8 @@ export const ROLE_META: Record<ScientistRole, RoleDefinition> = {
     cssColor: '#e2644c',
     skills: [
       { id: 'emp', name: 'Ledakan EMP', desc: 'Melumpuhkan monster 5 detik dalam radius 9 m dan mementalkan Stalker.', batteryCost: 18, cooldownSec: 15 },
-      { id: 'shield', name: 'Tameng Kinetik', desc: 'Menahan semua serangan selama 5 detik. Monster yang menyentuhmu terpental.', batteryCost: 16, cooldownSec: 22 }
+      { id: 'shield', name: 'Tameng Kinetik', desc: 'Menahan semua serangan selama 5 detik. Monster yang menyentuhmu terpental.', batteryCost: 16, cooldownSec: 22 },
+      { id: 'track_tactical', name: 'Radar Taktis', desc: 'Menandai target misi, senjata lempar, dan posisi monster secara langsung.', batteryCost: 5, cooldownSec: 22 }
     ],
     passiveDesc: 'Stamina 30% lebih besar',
     startItems: ['emp', 'kopi'],
@@ -263,7 +273,8 @@ export type NetMessage =
   | { type: 'WORLD_SNAPSHOT'; snapshot: WorldSnapshot }
   | { type: 'INTERACT_ACTION'; targetId: string; actionKind: 'instant' | 'complete_hold' | 'modal_submit'; value?: string | number }
   | { type: 'REVIVE_TICK'; targetPlayerId: string; dt: number; fastRevive: boolean }
-  | { type: 'SKILL_TRIGGER'; slot: 0 | 1; origin: [number, number, number]; yaw: number; value?: number }
+  | { type: 'SKILL_TRIGGER'; slot: 0 | 1 | 2; origin: [number, number, number]; yaw: number; value?: number }
+  | { type: 'TEAM_TRACK'; role: ScientistRole; senderId: string; senderName: string }
   | { type: 'USE_ITEM'; slot: number; origin: [number, number, number]; dir: [number, number, number] }
   | { type: 'DROP_ITEM'; slot: number; dir: [number, number, number] }
   | { type: 'TAKE_DROP'; dropId: string }

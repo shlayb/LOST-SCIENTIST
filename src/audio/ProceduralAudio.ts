@@ -104,6 +104,18 @@ export class ProceduralAudio {
     this.tone(700, 160, 0.6, 0.18);
     this.hiss(800, 0.7, 0.22);
   }
+  /** Each tracking skill has its own short signature. */
+  playTrack(id: string): void {
+    const seq: Record<string, [number[], OscillatorType]> = {
+      track_quantum: [[330, 495, 660, 990], 'sine'],
+      track_circuit: [[220, 220, 440, 880], 'square'],
+      track_scent: [[660, 587, 784, 698], 'triangle'],
+      track_archive: [[415, 554, 440, 587], 'triangle'],
+      track_tactical: [[1200, 1200, 1600], 'square']
+    };
+    const [notes, type] = seq[id] ?? seq.track_quantum;
+    notes.forEach((f, i) => this.tone(f, f * 1.01, 0.22, type === 'square' ? 0.07 : 0.18, type, i * 0.09));
+  }
   playZap(): void {
     this.tone(1900, 180, 0.11, 0.2, 'sawtooth');
     this.hiss(3000, 0.1, 0.3, 'highpass');
