@@ -1,7 +1,7 @@
 {
  "pembuka-1": {
   "text": "Tidak ada yang ingat siapa yang menembak lebih dulu.",
-  "sec": 2.56
+  "sec": 3.38
  },
  "pembuka-2": {
   "text": "Yang kami tahu, setiap malam kota ini makin kecil.",
@@ -25,7 +25,7 @@
  },
  "pembuka_lab-3": {
   "text": "Pintu luar jebol! Mereka sudah di koridor!",
-  "sec": 3.03
+  "sec": 3.23
  },
  "pembuka_lab-4": {
   "text": "Tunggu, ada sinyal lain. Sesuatu di seberang sana sedang menarik kita.",
@@ -44,7 +44,7 @@
   "sec": 2.04
  },
  "lompatan-0": {
-  "text": "Cincinnya retak! Portalnya ikut masuk bersama kita!",
+  "text": "Rangkanya retak! Portalnya ikut masuk bersama kita!",
   "sec": 2.72
  },
  "lompatan-1": {
@@ -69,14 +69,14 @@
  },
  "jatuh-4": {
   "text": "Gedung-gedung ini... ini bukan bunker kita. Ini kota yang sudah mati.",
-  "sec": 4.35
+  "sec": 5.38
  },
  "jatuh-5": {
   "text": "Gunung itu berasap. Sari, tahun berapa Merapi terakhir meletus?",
   "sec": 4.52
  },
  "tahun2026-0": {
-  "text": "Koran. Kertas sungguhan. Tanggalnya 14 November 2026.",
+  "text": "Ini koran. Kertas sungguhan. Tanggalnya 14 November 2026.",
   "sec": 5.45
  },
  "tahun2026-1": {
@@ -131,8 +131,308 @@
   "text": "Anakku umur empat waktu perang mulai. Dia pikir suara bom itu guntur. Aku tidak pernah membetulkannya.",
   "sec": 8.75
  },
+ "kemah-2": {
+  "text": "Dua juta empat ratus ribu nama. Aku mengetik semuanya. Kalau kita berhasil, tidak ada yang akan tahu mereka pernah hilang.",
+  "sec": 7.52
+ },
+ "kemah-3": {
+  "text": "Aku tahu tujuh puluh satu di antaranya. Itu peletonku.",
+  "sec": 4.03
+ },
+ "kemah-4": {
+  "text": "Akulah yang merancang senjata pertama dari kristal itu. Kukira untuk listrik. Jadi ya... aku harus pulang dan membereskannya.",
+  "sec": 7.51
+ },
+ "kemah-5": {
+  "text": "Tidurlah. Aku jaga giliran pertama.",
+  "sec": 3.38
+ },
+ "ke_lembah-0": {
+  "text": "Lampu kampus menyala lagi. Semua yang ada di luar sana sekarang tahu kita di sini.",
+  "sec": 5.31
+ },
+ "ke_lembah-1": {
+  "text": "Kalian cium itu? Tanah basah dan... manis. Ada yang tumbuh di bawah sana.",
+  "sec": 6.91
+ },
+ "ke_lembah-2": {
+  "text": "Pendinginnya dulu. Tetap berlima.",
+  "sec": 2.2
+ },
+ "bab2-0": {
+  "text": "Peta lama menyebut tempat ini Lembah. Orang datang ke sini untuk duduk dan membaca.",
+  "sec": 4.66
+ },
+ "bab2-1": {
+  "text": "Sekarang pohonnya yang membaca kita.",
+  "sec": 3.39
+ },
+ "siren-0": {
+  "text": "Semua lewat. Tidak ada yang jatuh. Aku butuh minum.",
+  "sec": 3.0
+ },
+ "siren-1": {
+  "text": "...Maya? Maya, ke sini sebentar...",
+  "sec": 4.25
+ },
+ "siren-2": {
+  "text": "Itu suara Bima.",
+  "sec": 1.31
+ },
  "siren-3": {
   "text": "...Aku tidak bilang apa-apa.",
   "sec": 2.04
+ },
+ "siren-5": {
+  "text": "Jangan bicara. Jangan lari. Dia tidak punya mata.",
+  "sec": 4.19
+ },
+ "ratna-0": {
+  "text": "Catatan Dr. Ratna. \"Hari ketiga. Mahasiswa saya menyatu dengan sporanya. Mereka masih memanggil nama saya.\"",
+  "sec": 8.18
+ },
+ "ratna-1": {
+  "text": "Jadi makhluk di luar itu dulunya manusia.",
+  "sec": 2.59
+ },
+ "ratna-2": {
+  "text": "\"Saya menulis resep ini di papan rumah kaca. Sian, sulfur, ungu. Kalau ada yang bisa memadamkan mesin itu, mungkin mereka bisa tidur.\"",
+  "sec": 11.48
+ },
+ "ratna-3": {
+  "text": "Kita ambil pendinginnya. Dan kita padamkan mesinnya.",
+  "sec": 2.87
+ },
+ "ke_basement-0": {
+  "text": "Terowongan servis. Langsung ke bawah gedung MIPA.",
+  "sec": 2.8
+ },
+ "ke_basement-1": {
+  "text": "Di bawah sini semuanya dimulai.",
+  "sec": 1.79
+ },
+ "ke_basement-2": {
+  "text": "Senter menyala. Aku di depan.",
+  "sec": 2.41
+ },
+ "bab3-0": {
+  "text": "Udaranya kering. Statis. Rambutku berdiri semua.",
+  "sec": 3.39
+ },
+ "bab3-1": {
+  "text": "Kalian lihat? Di ujung lorong. Ada yang berdiri di sana.",
+  "sec": 4.5
+ },
+ "stalker-0": {
+  "text": "Itu patung?",
+  "sec": 0.94
+ },
+ "stalker-1": {
+  "text": "Dwarapala. Penjaga gerbang candi. Apa yang dilakukannya di laboratorium?",
+  "sec": 5.41
+ },
+ "stalker-3": {
+  "text": "...Dia tadi tidak di situ.",
+  "sec": 1.47
+ },
+ "stalker-4": {
+  "text": "Terkunci pengamat. Dia hanya ada kalau tidak dilihat. Jangan ada yang berkedip bersamaan.",
+  "sec": 5.55
+ },
+ "rekaman-0": {
+  "text": "Pita satu. Mesin menyala pukul 23.44. Awalnya indah sekali. Saya melihat lima orang di dalam cahaya.",
+  "sec": 10.3
+ },
+ "rekaman-1": {
+  "text": "Pita dua. Mereka jatuh menembus mesin saya. Mesin itu bukan pintu. Mesin itu yang menangkap mereka.",
+  "sec": 7.9
+ },
+ "rekaman-2": {
+  "text": "Lima orang.",
+  "sec": 2.44
+ },
+ "rekaman-3": {
+  "text": "Pita tiga. Saat dua mesin bertemu di titik yang sama, tanah di atasnya robek. Ribuan orang. Mahasiswa saya.",
+  "sec": 9.67
+ },
+ "rekaman-4": {
+  "text": "Kita tidak tersesat ke reruntuhan. Kita yang membuatnya.",
+  "sec": 3.25
+ },
+ "rekaman-5": {
+  "text": "Pita empat. Kalau kalian berlima mendengar ini, saya tidak marah. Tapi selesaikan apa yang kita mulai.",
+  "sec": 7.27
+ },
+ "alarm-0": {
+  "text": "Kumparannya lepas. Dan... ya, alarmnya juga.",
+  "sec": 2.69
+ },
+ "alarm-1": {
+  "text": "Sekat C terbuka. Itu jalan keluar, atau jalan masuk buat mereka. Lari!",
+  "sec": 5.95
+ },
+ "ke_tugu-0": {
+  "text": "Kalau kita yang menyebabkan semua ini, apa kita pantas pulang?",
+  "sec": 4.5
+ },
+ "ke_tugu-1": {
+  "text": "Kita pulang untuk menghentikan perang. Dan sebelum pergi, kita tutup luka yang kita buat di sini. Dua-duanya.",
+  "sec": 6.31
+ },
+ "ke_tugu-2": {
+  "text": "Ya. Berlima.",
+  "sec": 1.9
+ },
+ "badai-0": {
+  "text": "Tugu Pal Putih. Dari sini lurus ke Merapi. Orang dulu menyebutnya sumbu filosofis.",
+  "sec": 6.08
+ },
+ "badai-2": {
+  "text": "Puncaknya melayang. Setiap beberapa detik dia membuang gelombang. Jangan berdiri di tempat terbuka.",
+  "sec": 5.29
+ },
+ "poster-0": {
+  "text": "Dimas. Jaket kuning. Aku tulis. Semuanya aku tulis.",
+  "sec": 6.42
+ },
+ "poster-1": {
+  "text": "Untuk apa, Ka? Kalau kita berhasil, mereka tidak pernah hilang.",
+  "sec": 3.06
+ },
+ "poster-2": {
+  "text": "Dan kalau kita gagal, setidaknya ada satu orang yang tahu mereka pernah ada.",
+  "sec": 4.51
+ },
+ "jembatan-0": {
+  "text": "Jembatannya kembali! Dia datang dari tahun sebelum ledakan.",
+  "sec": 3.39
+ },
+ "jembatan-1": {
+  "text": "Kalau sebuah jembatan bisa ditarik dari masa lalu, mungkin orang-orang itu juga belum benar-benar hilang.",
+  "sec": 5.77
+ },
+ "sumbu-0": {
+  "text": "Prasastinya terbuka. \"Yang membelah waktu akan diburu waktu.\"",
+  "sec": 3.54
+ },
+ "sumbu-1": {
+  "text": "Tunggu. Kristal ini... di 2345 orang berperang memperebutkan kristal takion. Tambangnya ada di Bulaksumur. Di kawah ini.",
+  "sec": 8.97
+ },
+ "sumbu-2": {
+  "text": "Ledakan 2026 menciptakan kristalnya. Kristalnya menciptakan perang. Perang menciptakan portal kita.",
+  "sec": 6.75
+ },
+ "sumbu-3": {
+  "text": "Dan portal kita menciptakan ledakannya. Ini lingkaran.",
+  "sec": 5.15
+ },
+ "sumbu-4": {
+  "text": "Lingkaran bisa diputus. Ambil batunya.",
+  "sec": 3.54
+ },
+ "kembali-0": {
+  "text": "Bus umur dua puluh tahun, aki bekas, ban gundul. Ini mahakaryaku.",
+  "sec": 4.35
+ },
+ "kembali-1": {
+  "text": "Merapi. Dia bangun. Kita punya beberapa jam, kalau beruntung.",
+  "sec": 6.11
+ },
+ "bab5-0": {
+  "text": "Pulang ke titik nol. Pasang semuanya. Malam ini kita selesaikan.",
+  "sec": 4.93
+ },
+ "bab5-1": {
+  "text": "Kalau portalnya menyala penuh, semua anomali di kota ini akan mencium baunya.",
+  "sec": 4.81
+ },
+ "kebenaran-0": {
+  "text": "Kotak hitamnya berisi suara kita. \"Siklus keempat. Kita pulang, tapi perangnya masih ada.\"",
+  "sec": 6.39
+ },
+ "kebenaran-1": {
+  "text": "Siklus keempat? Kita sudah pernah ke sini?",
+  "sec": 2.83
+ },
+ "kebenaran-2": {
+  "text": "\"Kalau hanya pulang, lingkarannya mulai lagi. Kalau tinggal dan menyegelnya, kalian hilang dari sejarah. Ada jalan ketiga. Lima angka di dasar Tugu.\"",
+  "sec": 8.82
+ },
+ "kebenaran-3": {
+  "text": "Jadi versi kita yang lain meninggalkan pesan. Kali ini kita dengarkan.",
+  "sec": 3.55
+ },
+ "titipan-0": {
+  "text": "Di sini. Dulu mereka berfoto di tangga ini, pakai toga.",
+  "sec": 3.81
+ },
+ "titipan-1": {
+  "text": "Maafkan kami. Kami tidak tahu. Kami akan membetulkannya.",
+  "sec": 4.67
+ },
+ "titipan-2": {
+  "text": "Semuanya, hormat.",
+  "sec": 0.74
+ },
+ "erupsi-0": {
+  "text": "MERAPI! Semuanya tiarap!",
+  "sec": 2.19
+ },
+ "erupsi-1": {
+  "text": "Suhu rangkanya naik terus! Kita harus mendinginkannya atau portalnya meleleh bersama kita!",
+  "sec": 4.91
+ },
+ "erupsi-2": {
+  "text": "Katup air kampus. Aku tahu jalannya. Ayo!",
+  "sec": 3.55
+ },
+ "akhir-0": {
+  "text": "Portal terbuka penuh. Di balik cahaya itu, tahun 2345.",
+  "sec": 4.65
+ },
+ "akhir-1": {
+  "text": "Apa pun yang kita pilih, kita pilih berlima.",
+  "sec": 2.25
+ },
+ "akhir_A-0": {
+  "text": "Kita pulang. Kita benar-benar pulang.",
+  "sec": 3.54
+ },
+ "akhir_A-1": {
+  "text": "Pintu luar masih jebol. Suara tembakannya masih sama.",
+  "sec": 4.18
+ },
+ "akhir_A-2": {
+  "text": "Kotak hitamku merekam lagi. Siklus kelima.",
+  "sec": 3.15
+ },
+ "akhir_B-0": {
+  "text": "Polaritas dibalik. Kalau portalnya tidak pernah ada, ledakannya juga tidak.",
+  "sec": 4.0
+ },
+ "akhir_B-1": {
+  "text": "Dan kita?",
+  "sec": 2.23
+ },
+ "akhir_B-2": {
+  "text": "Kita jaga tempat ini. Seseorang harus melihat matahari terbit di sini.",
+  "sec": 4.83
+ },
+ "akhir_C-0": {
+  "text": "Dua, tiga, empat, lima. Kembali ke nol.",
+  "sec": 3.39
+ },
+ "akhir_C-1": {
+  "text": "Gedung-gedungnya... mereka berdiri lagi. Dengar! Ada suara orang!",
+  "sec": 4.99
+ },
+ "akhir_C-2": {
+  "text": "Jadi kalian orangnya. Terima kasih sudah kembali untuk kami.",
+  "sec": 3.84
+ },
+ "akhir_C-3": {
+  "text": "Matikan mesinmu setelah kami lewat, Prof. Selamanya.",
+  "sec": 2.59
  }
 }
