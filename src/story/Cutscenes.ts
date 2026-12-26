@@ -131,14 +131,14 @@ export const CUTSCENES: Record<string, Cutscene> = {
   },
   pesan_wijaya: {
     set: 'stage',
-    cast: [...crew(0, -60, 0, 1.4), { who: 'wijaya', at: [0, -65.5], yaw: Math.PI }],
+    cast: [...crew(0, -56.6, 0, 1.4), { who: 'wijaya', at: [0, -62.1], yaw: Math.PI }],
     shots: [
-      { cam: [[-5, 2, -58], [-3.6, 1.9, -59]], look: [[0, 1.5, -64]], sec: 6, fx: 'glitch', say: ['wijaya', 'Ini Wijaya, Fisika Kuantum. Kalau ada yang mendengar, berarti mesin saya masih berputar.'] },
-      { cam: [[1.4, 1.6, -62], [1, 1.6, -62.6]], look: [[0, 1.6, -65.5]], sec: 8, say: ['wijaya', 'Dua tahun lalu saya menerima cetak biru lewat gelombang takion. Pengirimnya menandai diri: NEO, dua tiga empat lima.'] },
-      { cam: [[-1.6, 1.7, -61.8], [-1.2, 1.7, -61.8]], look: [[0, 1.6, -60]], sec: 5, say: ['maya', 'Itu nomor seri portal kita.'] },
-      { cam: [[2.6, 1.8, -62], [2, 1.8, -62.4]], look: [[0, 1.6, -65.5]], sec: 8, say: ['wijaya', 'Saya membangunnya. Saya kira itu hadiah dari masa depan. Malam ini hadiah itu menelan kampus saya.'] },
-      { cam: [[-2.6, 1.7, -63], [-2, 1.7, -63.4]], look: [[0, 1.6, -65.5]], sec: 8, fx: 'glitch', say: ['wijaya', 'Tiga penstabil masih bisa menahannya. Cari berkas Sumbu Nol. Tolong... jangan biarkan dia menyala lagi tanpa itu.'] },
-      { cam: [[4, 2.4, -55], [6, 3.4, -52]], look: [[0, 1.6, -61]], sec: 6, say: ['aris', 'Tiga penstabil. Itu juga yang kita butuhkan untuk pulang.'] }
+      { cam: [[-5, 2, -54.6], [-3.6, 1.9, -55.6]], look: [[0, 1.5, -60.6]], sec: 6, fx: 'glitch', say: ['wijaya', 'Ini Wijaya, Fisika Kuantum. Kalau ada yang mendengar, berarti mesin saya masih berputar.'] },
+      { cam: [[1.4, 1.6, -58.6], [1, 1.6, -59.2]], look: [[0, 1.6, -62.1]], sec: 8, say: ['wijaya', 'Dua tahun lalu saya menerima cetak biru lewat gelombang takion. Pengirimnya menandai diri: NEO, dua tiga empat lima.'] },
+      { cam: [[-1.6, 1.7, -58.4], [-1.2, 1.7, -58.4]], look: [[0, 1.6, -56.6]], sec: 5, say: ['maya', 'Itu nomor seri portal kita.'] },
+      { cam: [[2.6, 1.8, -58.6], [2, 1.8, -59]], look: [[0, 1.6, -62.1]], sec: 8, say: ['wijaya', 'Saya membangunnya. Saya kira itu hadiah dari masa depan. Malam ini hadiah itu menelan kampus saya.'] },
+      { cam: [[-2.6, 1.7, -59.6], [-2, 1.7, -60]], look: [[0, 1.6, -62.1]], sec: 8, fx: 'glitch', say: ['wijaya', 'Tiga penstabil masih bisa menahannya. Cari berkas Sumbu Nol. Tolong... jangan biarkan dia menyala lagi tanpa itu.'] },
+      { cam: [[4, 2.4, -51.6], [6, 3.4, -48.6]], look: [[0, 1.6, -57.6]], sec: 6, say: ['aris', 'Tiga penstabil. Itu juga yang kita butuhkan untuk pulang.'] }
     ]
   },
   kemah: {
