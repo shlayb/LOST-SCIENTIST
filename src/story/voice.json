@@ -45,7 +45,7 @@
  },
  "lompatan-0": {
   "text": "Rangkanya retak! Portalnya ikut masuk bersama kita!",
-  "sec": 2.72
+  "sec": 3.01
  },
  "lompatan-1": {
   "text": "Tahun 2338 terlewati. 2201. 2144. 2067. Jangkar tidak ditemukan.",
@@ -77,7 +77,7 @@
  },
  "tahun2026-0": {
   "text": "Ini koran. Kertas sungguhan. Tanggalnya 14 November 2026.",
-  "sec": 5.45
+  "sec": 5.52
  },
  "tahun2026-1": {
   "text": "Dua ribu dua puluh enam? Kita meleset tiga ratus dua belas tahun.",
@@ -153,7 +153,7 @@
  },
  "ke_lembah-1": {
   "text": "Kalian cium itu? Tanah basah dan... manis. Ada yang tumbuh di bawah sana.",
-  "sec": 6.91
+  "sec": 7.46
  },
  "ke_lembah-2": {
   "text": "Pendinginnya dulu. Tetap berlima.",
@@ -212,8 +212,8 @@
   "sec": 1.79
  },
  "ke_basement-2": {
-  "text": "Senter menyala. Aku di depan.",
-  "sec": 2.41
+  "text": "Nyalakan senter kalian. Aku jalan di depan.",
+  "sec": 2.88
  },
  "bab3-0": {
   "text": "Udaranya kering. Statis. Rambutku berdiri semua.",
@@ -224,8 +224,8 @@
   "sec": 4.5
  },
  "stalker-0": {
-  "text": "Itu patung?",
-  "sec": 0.94
+  "text": "Ada patung di ujung lorong.",
+  "sec": 2.22
  },
  "stalker-1": {
   "text": "Dwarapala. Penjaga gerbang candi. Apa yang dilakukannya di laboratorium?",
@@ -249,7 +249,7 @@
  },
  "rekaman-2": {
   "text": "Lima orang.",
-  "sec": 2.44
+  "sec": 1.22
  },
  "rekaman-3": {
   "text": "Pita tiga. Saat dua mesin bertemu di titik yang sama, tanah di atasnya robek. Ribuan orang. Mahasiswa saya.",
@@ -280,8 +280,8 @@
   "sec": 6.31
  },
  "ke_tugu-2": {
-  "text": "Ya. Berlima.",
-  "sec": 1.9
+  "text": "Ya. Kita pulang berlima.",
+  "sec": 2.23
  },
  "badai-0": {
   "text": "Tugu Pal Putih. Dari sini lurus ke Merapi. Orang dulu menyebutnya sumbu filosofis.",
@@ -293,11 +293,11 @@
  },
  "poster-0": {
   "text": "Dimas. Jaket kuning. Aku tulis. Semuanya aku tulis.",
-  "sec": 6.42
+  "sec": 4.85
  },
  "poster-1": {
   "text": "Untuk apa, Ka? Kalau kita berhasil, mereka tidak pernah hilang.",
-  "sec": 3.06
+  "sec": 4.19
  },
  "poster-2": {
   "text": "Dan kalau kita gagal, setidaknya ada satu orang yang tahu mereka pernah ada.",
@@ -361,7 +361,7 @@
  },
  "kebenaran-3": {
   "text": "Jadi versi kita yang lain meninggalkan pesan. Kali ini kita dengarkan.",
-  "sec": 3.55
+  "sec": 5.95
  },
  "titipan-0": {
   "text": "Di sini. Dulu mereka berfoto di tangga ini, pakai toga.",
@@ -372,16 +372,16 @@
   "sec": 4.67
  },
  "titipan-2": {
-  "text": "Semuanya, hormat.",
-  "sec": 0.74
+  "text": "Semuanya berdiri tegak. Kita beri mereka hormat.",
+  "sec": 3.48
  },
  "erupsi-0": {
   "text": "MERAPI! Semuanya tiarap!",
-  "sec": 2.19
+  "sec": 2.72
  },
  "erupsi-1": {
   "text": "Suhu rangkanya naik terus! Kita harus mendinginkannya atau portalnya meleleh bersama kita!",
-  "sec": 4.91
+  "sec": 4.14
  },
  "erupsi-2": {
   "text": "Katup air kampus. Aku tahu jalannya. Ayo!",
@@ -393,7 +393,7 @@
  },
  "akhir-1": {
   "text": "Apa pun yang kita pilih, kita pilih berlima.",
-  "sec": 2.25
+  "sec": 3.07
  },
  "akhir_A-0": {
   "text": "Kita pulang. Kita benar-benar pulang.",
@@ -401,7 +401,7 @@
  },
  "akhir_A-1": {
   "text": "Pintu luar masih jebol. Suara tembakannya masih sama.",
-  "sec": 4.18
+  "sec": 3.7
  },
  "akhir_A-2": {
   "text": "Kotak hitamku merekam lagi. Siklus kelima.",
@@ -417,7 +417,7 @@
  },
  "akhir_B-2": {
   "text": "Kita jaga tempat ini. Seseorang harus melihat matahari terbit di sini.",
-  "sec": 4.83
+  "sec": 4.67
  },
  "akhir_C-0": {
   "text": "Dua, tiga, empat, lima. Kembali ke nol.",
@@ -433,6 +433,6 @@
  },
  "akhir_C-3": {
   "text": "Matikan mesinmu setelah kami lewat, Prof. Selamanya.",
-  "sec": 2.59
+  "sec": 4.34
  }
 }

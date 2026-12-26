@@ -206,7 +206,7 @@ export const CUTSCENES: Record<string, Cutscene> = {
     shots: [
       { cam: [[95, 2, 5], [97, 2, 4]], look: [[108, 2.4, 0]], sec: 6, say: ['maya', 'Terowongan servis. Langsung ke bawah gedung MIPA.'] },
       { cam: [[105, 1.7, -3], [104.6, 1.7, -2.4]], look: [[102, 1.6, 0.6]], sec: 6, say: ['raka', 'Di bawah sini semuanya dimulai.'] },
-      { cam: [[98, 3, -6], [96, 4, -8]], look: [[107, 1.6, 0]], sec: 6, go: { bima: { to: [109, 0.6], pose: 'walk' }, aris: { to: [107, 0], pose: 'walk' }, maya: { to: [106, -1], pose: 'walk' }, sari: { to: [106, 1.4], pose: 'walk' }, raka: { to: [104.6, -0.6], pose: 'walk' } }, say: ['bima', 'Senter menyala. Aku di depan.'] }
+      { cam: [[98, 3, -6], [96, 4, -8]], look: [[107, 1.6, 0]], sec: 6, go: { bima: { to: [109, 0.6], pose: 'walk' }, aris: { to: [107, 0], pose: 'walk' }, maya: { to: [106, -1], pose: 'walk' }, sari: { to: [106, 1.4], pose: 'walk' }, raka: { to: [104.6, -0.6], pose: 'walk' } }, say: ['bima', 'Nyalakan senter kalian. Aku jalan di depan.'] }
     ]
   },
 
@@ -223,7 +223,7 @@ export const CUTSCENES: Record<string, Cutscene> = {
     set: 'stage',
     cast: [...crew(-18, 0, Math.PI / 2, 1.1), { who: 'stalker', at: [-40, 0], yaw: -Math.PI / 2 }],
     shots: [
-      { cam: [[-13, 1.7, 3], [-14, 1.7, 2.4]], look: [[-24, 1.7, 0]], sec: 5, say: ['bima', 'Itu patung?'] },
+      { cam: [[-13, 1.7, 3], [-14, 1.7, 2.4]], look: [[-24, 1.7, 0]], sec: 5, say: ['bima', 'Ada patung di ujung lorong.'] },
       { cam: [[-24, 1.6, 0.6], [-28, 1.6, 0.4]], look: [[-40, 1.6, 0]], sec: 5, say: ['raka', 'Dwarapala. Penjaga gerbang candi. Apa yang dilakukannya di laboratorium?'] },
       { cam: [[-15, 1.7, -2.4], [-15.4, 1.7, -2]], look: [[-18, 1.6, 0]], sec: 3, fx: 'black' },
       { cam: [[-22, 1.6, 0.8], [-22, 1.6, 0.7]], look: [[-28, 1.6, 0]], sec: 4, fx: 'glitch', go: { stalker: { to: [-27, 0], pose: 'stand' } }, say: ['sari', '...Dia tadi tidak di situ.'] },
@@ -256,7 +256,7 @@ export const CUTSCENES: Record<string, Cutscene> = {
     shots: [
       { cam: [[0, 1.8, -66], [0, 1.8, -67]], look: [[0, 1.5, -73]], sec: 6, fx: 'quake', say: ['sari', 'Kalau kita yang menyebabkan semua ini, apa kita pantas pulang?'] },
       { cam: [[1.6, 1.6, -70.6], [1.2, 1.6, -71]], look: [[0, 1.6, -73]], sec: 7, say: ['aris', 'Kita pulang untuk menghentikan perang. Dan sebelum pergi, kita tutup luka yang kita buat di sini. Dua-duanya.'] },
-      { cam: [[-1.8, 1.6, -70.4], [-1.4, 1.6, -70.8]], look: [[1.4, 1.6, -72.6]], sec: 5, say: ['bima', 'Ya. Berlima.'] }
+      { cam: [[-1.8, 1.6, -70.4], [-1.4, 1.6, -70.8]], look: [[1.4, 1.6, -72.6]], sec: 5, say: ['bima', 'Ya. Kita pulang berlima.'] }
     ]
   },
 
@@ -332,7 +332,7 @@ export const CUTSCENES: Record<string, Cutscene> = {
     shots: [
       { cam: [[-5, 2.2, -54], [-3.6, 2, -55]], look: [[0, 1.2, -62]], sec: 7, say: ['raka', 'Di sini. Dulu mereka berfoto di tangga ini, pakai toga.'] },
       { cam: [[2.4, 1.7, -60], [2, 1.7, -59.6]], look: [[-0.6, 1.6, -57]], sec: 7, say: ['sari', 'Maafkan kami. Kami tidak tahu. Kami akan membetulkannya.'] },
-      { cam: [[0, 2.4, -50], [0, 4, -46]], look: [[0, 2, -62]], sec: 7, say: ['bima', 'Semuanya, hormat.'] }
+      { cam: [[0, 2.4, -50], [0, 4, -46]], look: [[0, 2, -62]], sec: 7, say: ['bima', 'Semuanya berdiri tegak. Kita beri mereka hormat.'] }
     ]
   },
   erupsi: {
