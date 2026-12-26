@@ -58,7 +58,7 @@ export function buildDeployVisual(kind: 'tesla' | 'flare' | 'holo' | 'petasan'):
       new THREE.CircleGeometry(6.5, 64).rotateX(-Math.PI / 2),
       new THREE.ShaderMaterial({
         vertexShader: `varying vec2 vP; void main() { vP = position.xz / 6.5; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-        fragmentShader: `varying vec2 vP; uniform float uK; void main() { float r = length(vP); float a = (pow(1.0 - r, 1.6) * 0.75 + smoothstep(0.97, 0.985, r) * 0.35) * uK; gl_FragColor = vec4(vec3(1.0, 0.2, 0.08) * a, a); }`,
+        fragmentShader: `varying vec2 vP; uniform float uK; void main() { float r = length(vP); float a = (pow(max(1.0 - r, 0.0), 1.6) * 0.75 + smoothstep(0.97, 0.985, r) * 0.35) * uK; gl_FragColor = vec4(vec3(1.0, 0.2, 0.08) * a, a); }`,
         uniforms: { uK: { value: 1 } },
         transparent: true,
         depthWrite: false,

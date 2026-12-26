@@ -130,7 +130,7 @@ function applyAtmosphere(mat: THREE.MeshStandardMaterial, weather: number, wind:
           float fd = length(fv);
           vec3 fdir = fv / max(fd, 1e-3);
           float thin = exp(-max(mix(cameraPosition.y, vWPos.y, 0.6), 0.0) * uFogHeight);
-          float fo = 1.0 - exp(-pow(fd * fogDensity, 1.35) * thin * 1.25);
+          float fo = 1.0 - exp(-pow(max(fd * fogDensity, 0.0), 1.35) * thin * 1.25);
           float toward = pow(max(dot(fdir, uSunDir), 0.0), 5.0);
           gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(fogColor, uFogSun, toward), fo);
         #endif`
@@ -176,7 +176,8 @@ export function createGhostMaterial(hex: number, power = 2.2, fill = 0.08): Ghos
       uniform vec3 uColor; uniform float uTime, uPower, uFill;
       varying vec3 vN; varying vec3 vV; varying vec3 vW;
       void main() {
-        float rim = pow(1.0 - abs(dot(normalize(vN), normalize(vV))), uPower);
+        // Rounding can push the dot product past 1; a negative base would make pow() return NaN
+        float rim = pow(clamp(1.0 - abs(dot(normalize(vN), normalize(vV))), 0.0, 1.0), uPower);
         float band = 0.7 + 0.3 * sin(vW.y * 42.0 - uTime * 5.0);
         float a = (rim * 1.5 + uFill) * band;
         gl_FragColor = vec4(uColor * 1.9 * a, a);

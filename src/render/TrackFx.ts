@@ -16,7 +16,7 @@ const beamMaterial = (css: string) =>
     vertexShader: `varying vec2 vUv; varying float vF;
       void main() { vUv = uv; vec4 mv = modelViewMatrix * vec4(position, 1.0); vF = abs(dot(normalize(normalMatrix * normal), normalize(-mv.xyz))); gl_Position = projectionMatrix * mv; }`,
     fragmentShader: `varying vec2 vUv; varying float vF; uniform vec3 uColor; uniform float uTime, uK;
-      void main() { float p = 0.72 + 0.28 * sin(vUv.y * 90.0 - uTime * 6.0); float a = vF * vF * p * pow(1.0 - vUv.y, 1.4) * uK; gl_FragColor = vec4(uColor * 1.9 * a, a); }`,
+      void main() { float p = 0.72 + 0.28 * sin(vUv.y * 90.0 - uTime * 6.0); float a = vF * vF * p * pow(max(1.0 - vUv.y, 0.0), 1.4) * uK; gl_FragColor = vec4(uColor * 1.9 * a, a); }`,
     transparent: true,
     depthWrite: false,
     depthTest: false,

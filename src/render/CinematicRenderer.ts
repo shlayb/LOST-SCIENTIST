@@ -93,6 +93,32 @@ const FINAL_SHADER = {
   `
 };
 
+/**
+ * Drops NaN and infinite pixels before bloom. The blur would otherwise smear a single bad pixel
+ * across most of the screen as a solid black rectangle.
+ */
+const SANITIZE_SHADER = {
+  uniforms: { tDiffuse: { value: null as THREE.Texture | null } },
+  vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+    bool bad(vec3 c) { return any(isnan(c)) || any(isinf(c)); }
+    void main() {
+      vec3 c = texture2D(tDiffuse, vUv).rgb;
+      if (bad(c)) {
+        // Borrow a healthy neighbour so the repair is invisible
+        vec2 px = 2.0 / vec2(textureSize(tDiffuse, 0));
+        c = texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb;
+        if (bad(c)) c = texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb;
+        if (bad(c)) c = texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb;
+        if (bad(c)) c = vec3(0.0);
+      }
+      gl_FragColor = vec4(clamp(c, 0.0, 200.0), 1.0);
+    }
+  `
+};
+
 export class CinematicRenderer {
   readonly renderer: THREE.WebGLRenderer;
   readonly camera: THREE.PerspectiveCamera;
@@ -120,6 +146,7 @@ export class CinematicRenderer {
     this.bloom = new UnrealBloomPass(new THREE.Vector2(4, 4), 0.42, 0.72, 1.05);
     this.final = new ShaderPass(FINAL_SHADER);
     this.composer.addPass(this.scenePass);
+    this.composer.addPass(new ShaderPass(SANITIZE_SHADER));
     this.composer.addPass(this.bloom);
     this.composer.addPass(this.final);
 

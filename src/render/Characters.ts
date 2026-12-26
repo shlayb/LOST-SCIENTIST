@@ -135,7 +135,7 @@ export function buildScientistAvatarMesh(role: ScientistRole): ScientistAvatarRi
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `varying float vD; varying float vF;
-        void main() { float a = pow(1.0 - vD, 2.2) * vF * vF * 0.2; gl_FragColor = vec4(vec3(1.0, 0.86, 0.66) * a, a); }`,
+        void main() { float a = pow(max(1.0 - vD, 0.0), 2.2) * vF * vF * 0.2; gl_FragColor = vec4(vec3(1.0, 0.86, 0.66) * a, a); }`,
       transparent: true,
       side: THREE.DoubleSide,
       depthWrite: false,
