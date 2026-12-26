@@ -1,1 +1,138 @@
-{}
+{
+ "pembuka-1": {
+  "text": "Tidak ada yang ingat siapa yang menembak lebih dulu.",
+  "sec": 2.56
+ },
+ "pembuka-2": {
+  "text": "Yang kami tahu, setiap malam kota ini makin kecil.",
+  "sec": 3.04
+ },
+ "pembuka-3": {
+  "text": "Jadi kami menggali. Tepat di bawah reruntuhan yang dulu bernama Bulaksumur.",
+  "sec": 4.51
+ },
+ "pembuka_lab-0": {
+  "text": "Rangka utama terkunci. Daya enam puluh persen. Dia benar-benar akan menyala, Ris.",
+  "sec": 4.51
+ },
+ "pembuka_lab-1": {
+  "text": "Tujuan kita tahun 2338. Sehari sebelum tembakan pertama. Kita cegah perangnya, lalu pulang.",
+  "sec": 8.81
+ },
+ "pembuka_lab-2": {
+  "text": "Tujuh tahun aku menyimpan nama orang yang gugur. Aku ingin arsip itu kosong.",
+  "sec": 5.62
+ },
+ "pembuka_lab-3": {
+  "text": "Pintu luar jebol! Mereka sudah di koridor!",
+  "sec": 3.03
+ },
+ "pembuka_lab-4": {
+  "text": "Tunggu, ada sinyal lain. Sesuatu di seberang sana sedang menarik kita.",
+  "sec": 6.14
+ },
+ "pembuka_lab-5": {
+  "text": "Koordinatnya berubah sendiri! Aku tidak bisa menahannya!",
+  "sec": 3.15
+ },
+ "pembuka_lab-6": {
+  "text": "Kita lompat sekarang, atau kita mati di sini!",
+  "sec": 3.23
+ },
+ "pembuka_lab-7": {
+  "text": "Pegang satu sama lain. Jangan lepas!",
+  "sec": 2.04
+ },
+ "lompatan-0": {
+  "text": "Cincinnya retak! Portalnya ikut masuk bersama kita!",
+  "sec": 2.72
+ },
+ "lompatan-1": {
+  "text": "Tahun 2338 terlewati. 2201. 2144. 2067. Jangkar tidak ditemukan.",
+  "sec": 8.34
+ },
+ "lompatan-2": {
+  "text": "Maya, hentikan! HENTIKAN!",
+  "sec": 3.79
+ },
+ "jatuh-1": {
+  "text": "Absen. Sebut nama kalian. Sekarang.",
+  "sec": 3.39
+ },
+ "jatuh-2": {
+  "text": "Sari, hidup. Raka juga. Kepalaku berdengung, tapi kita semua di sini.",
+  "sec": 5.63
+ },
+ "jatuh-3": {
+  "text": "Portalnya ikut jatuh. Setengahnya. Separuh lagi entah di mana.",
+  "sec": 3.97
+ },
+ "jatuh-4": {
+  "text": "Gedung-gedung ini... ini bukan bunker kita. Ini kota yang sudah mati.",
+  "sec": 4.35
+ },
+ "jatuh-5": {
+  "text": "Gunung itu berasap. Sari, tahun berapa Merapi terakhir meletus?",
+  "sec": 4.52
+ },
+ "tahun2026-0": {
+  "text": "Koran. Kertas sungguhan. Tanggalnya 14 November 2026.",
+  "sec": 5.45
+ },
+ "tahun2026-1": {
+  "text": "Dua ribu dua puluh enam? Kita meleset tiga ratus dua belas tahun.",
+  "sec": 3.87
+ },
+ "tahun2026-2": {
+  "text": "Tapi kota ini tidak runtuh di tahun 2026. Aku hafal sejarahnya. Tidak ada catatan apa pun.",
+  "sec": 6.4
+ },
+ "tahun2026-3": {
+  "text": "Halaman depannya cuma satu kalimat. \"Ledakan di bawah kampus, ribuan orang hilang dalam semalam.\"",
+  "sec": 5.79
+ },
+ "tahun2026-4": {
+  "text": "Perang belum ada. Kita pun belum lahir. Satu-satunya jalan pulang ada di lapangan itu, dan dia rusak.",
+  "sec": 5.69
+ },
+ "tahun2026-5": {
+  "text": "Kalau begitu kita perbaiki. Satu baut, satu hari. Kita pulang berlima.",
+  "sec": 5.31
+ },
+ "pesan_wijaya-0": {
+  "text": "Ini Wijaya, Fisika Kuantum. Kalau ada yang mendengar, berarti mesin saya masih berputar.",
+  "sec": 6.48
+ },
+ "pesan_wijaya-1": {
+  "text": "Dua tahun lalu saya menerima cetak biru lewat gelombang takion. Pengirimnya menandai diri: NEO, dua tiga empat lima.",
+  "sec": 9.97
+ },
+ "pesan_wijaya-2": {
+  "text": "Itu nomor seri portal kita.",
+  "sec": 1.74
+ },
+ "pesan_wijaya-3": {
+  "text": "Saya membangunnya. Saya kira itu hadiah dari masa depan. Malam ini hadiah itu menelan kampus saya.",
+  "sec": 7.82
+ },
+ "pesan_wijaya-4": {
+  "text": "Tiga penstabil masih bisa menahannya. Cari berkas Sumbu Nol. Tolong... jangan biarkan dia menyala lagi tanpa itu.",
+  "sec": 8.55
+ },
+ "pesan_wijaya-5": {
+  "text": "Tiga penstabil. Itu juga yang kita butuhkan untuk pulang.",
+  "sec": 3.5
+ },
+ "kemah-0": {
+  "text": "Waktu kecil aku tidur di bengkel ayahku. Bunyi genset itu... seperti lagu nina bobo.",
+  "sec": 5.13
+ },
+ "kemah-1": {
+  "text": "Anakku umur empat waktu perang mulai. Dia pikir suara bom itu guntur. Aku tidak pernah membetulkannya.",
+  "sec": 8.75
+ },
+ "siren-3": {
+  "text": "...Aku tidak bilang apa-apa.",
+  "sec": 2.04
+ }
+}
