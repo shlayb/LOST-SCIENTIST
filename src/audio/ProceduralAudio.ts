@@ -116,6 +116,38 @@ export class ProceduralAudio {
     const [notes, type] = seq[id] ?? seq.track_quantum;
     notes.forEach((f, i) => this.tone(f, f * 1.01, 0.22, type === 'square' ? 0.07 : 0.18, type, i * 0.09));
   }
+  playVoice(pitch: number, hollow: boolean): void {
+    const f = pitch * (0.9 + Math.random() * 0.25);
+    this.tone(f, f * 0.94, 0.07, 0.075, hollow ? 'square' : 'triangle');
+    this.tone(f * 2.02, f * 1.9, 0.05, 0.022, 'sine');
+  }
+  playRumble(): void {
+    this.tone(62, 28, 2.2, 0.6);
+    this.hiss(120, 2.4, 0.9, 'lowpass');
+  }
+  playExplosion(): void {
+    this.tone(120, 24, 1.3, 0.8, 'triangle');
+    this.hiss(500, 1.5, 0.9, 'lowpass');
+    this.hiss(1800, 0.4, 0.4);
+  }
+  playAlarm(): void {
+    for (let i = 0; i < 4; i++) {
+      this.tone(620, 600, 0.32, 0.16, 'square', i * 0.8);
+      this.tone(470, 460, 0.32, 0.16, 'square', i * 0.8 + 0.38);
+    }
+  }
+  playSurge(): void {
+    this.tone(70, 420, 2.6, 0.32, 'sawtooth');
+    this.tone(105, 640, 2.6, 0.18, 'triangle');
+    this.hiss(900, 2.4, 0.3);
+  }
+  /** One bar of the gamelan puzzle: a struck bronze key. */
+  playGong(note: number): void {
+    const f = [277.18, 293.66, 329.63, 415.3, 440][note % 5];
+    this.tone(f, f * 0.995, 1.5, 0.34);
+    this.tone(f * 2.76, f * 2.74, 0.7, 0.1);
+    this.tone(f * 5.4, f * 5.36, 0.3, 0.05);
+  }
   playZap(): void {
     this.tone(1900, 180, 0.11, 0.2, 'sawtooth');
     this.hiss(3000, 0.1, 0.3, 'highpass');

@@ -1,3 +1,5 @@
+import type { Inventory } from '../items/ItemDefs';
+import type { ScientistRole } from '../net/protocol';
 import type { GraphicsQuality } from '../render/CinematicRenderer';
 
 export interface SaveData {
@@ -13,6 +15,15 @@ export interface SaveData {
 const num = (v: unknown, lo: number, hi: number, fallback: number): number =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
 
+/** Where the current playthrough stands. Written at the start of every mission. */
+export interface RunSave {
+  stage: number;
+  flags: Record<string, boolean | number | string>;
+  inv: Partial<Record<ScientistRole, Inventory>>;
+  pos: [number, number];
+}
+
+const RUN_KEY = 'lost_scientist_run_v1';
 const STORAGE_KEY = 'zp_ugm_2345_save_v1';
 
 const DEFAULT_NAMES = ['DR. ARIS', 'IR. MAYA', 'DR. SARI', 'RAKA', 'BIMA'];
@@ -57,6 +68,24 @@ export class SaveManager {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch {
       // Ignore storage errors
+    }
+  }
+
+  static loadRun(): RunSave | null {
+    try {
+      const r = JSON.parse(localStorage.getItem(RUN_KEY) ?? 'null') as RunSave | null;
+      return r && r.stage >= 1 && r.stage <= 5 && r.flags && Array.isArray(r.pos) ? r : null;
+    } catch {
+      return null;
+    }
+  }
+
+  static saveRun(run: RunSave | null): void {
+    try {
+      if (run) localStorage.setItem(RUN_KEY, JSON.stringify(run));
+      else localStorage.removeItem(RUN_KEY);
+    } catch {
+      // Private mode: the run simply is not kept
     }
   }
 

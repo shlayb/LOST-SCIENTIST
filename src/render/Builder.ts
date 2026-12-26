@@ -319,7 +319,6 @@ export function buildGrove(spots: TreeSpot[], opts: { tint?: number; foliage?: n
     for (const im of meshes) {
       im.castShadow = shadows;
       im.receiveShadow = true;
-      im.frustumCulled = false;
       g.add(im);
     }
   }
@@ -329,7 +328,7 @@ export function buildGrove(spots: TreeSpot[], opts: { tint?: number; foliage?: n
 let grassMat: Map<number, THREE.MeshStandardMaterial> | null = null;
 
 /** Scatter of dry kunci-grass tufts; keep(x,z) returns false where paving or props sit. */
-export function buildGrass(count: number, halfX: number, halfZ: number, keep: (x: number, z: number) => boolean, tint = 0xffffff, height = 0.55): THREE.InstancedMesh {
+export function buildGrass(count: number, halfX: number, halfZ: number, keep: (x: number, z: number) => boolean, tint = 0xffffff, height = 0.55, cx = 0, cz = 0): THREE.InstancedMesh {
   grassMat ??= new Map();
   let mat = grassMat.get(tint);
   if (!mat) {
@@ -346,15 +345,15 @@ export function buildGrass(count: number, halfX: number, halfZ: number, keep: (x
     quads.push(q);
   }
   const geo = mergeGeometries(quads)!;
-  const r = rng(count + Math.round(halfX * 7));
+  const r = rng(count + Math.round(halfX * 7 + cx * 31 + cz * 17));
   const im = new THREE.InstancedMesh(geo, mat, count);
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   let n = 0;
   for (let guard = 0; n < count && guard < count * 6; guard++) {
-    const x = (r() * 2 - 1) * halfX;
-    const z = (r() * 2 - 1) * halfZ;
+    const x = cx + (r() * 2 - 1) * halfX;
+    const z = cz + (r() * 2 - 1) * halfZ;
     const clump = Math.sin(x * 0.21) * Math.cos(z * 0.17) + Math.sin(x * 0.07 + z * 0.11);
     if (clump < r() * 1.4 - 0.7 || !keep(x, z)) continue;
     const s = 0.6 + r() * 0.8;
@@ -363,6 +362,5 @@ export function buildGrass(count: number, halfX: number, halfZ: number, keep: (x
   }
   im.count = n;
   im.receiveShadow = true;
-  im.frustumCulled = false;
   return im;
 }

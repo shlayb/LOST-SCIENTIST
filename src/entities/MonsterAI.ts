@@ -9,6 +9,8 @@ export interface HostMonster extends MonsterNetState {
   mimicCooldown: number;
   investigateTarget: [number, number] | null;
   investigateTimer: number;
+  path: [number, number][];
+  pathAge: number;
 }
 
 export interface MonsterSimEvents {
@@ -45,19 +47,62 @@ export function createHostMonster(
     attackCooldown: 0,
     mimicCooldown: 14 + Math.random() * 10,
     investigateTarget: null,
-    investigateTimer: 0
+    investigateTimer: 0,
+    path: [],
+    pathAge: 99
   };
 }
 
-function chaseLure(m: HostMonster, to: { x: number; z: number }, speed: number, dt: number, physics: PhysicsWorld): void {
-  const dx = to.x - m.x;
-  const dz = to.z - m.z;
-  const d = Math.hypot(dx, dz);
-  if (d > 0.05) m.yaw = Math.atan2(-dx, -dz);
-  if (d < 1.1) return;
-  const mv = physics.resolveMove(m.x, m.z, m.x + (dx / d) * speed * dt, m.z + (dz / d) * speed * dt, m.y, 0.4);
+/**
+ * Walks toward a point. Straight when the way is clear, otherwise along a route that is refreshed
+ * about once a second. Returns the remaining straight-line distance.
+ */
+function walkTo(m: HostMonster, tx: number, tz: number, speed: number, dt: number, physics: PhysicsWorld, radius = 0.4): number {
+  const dist = Math.hypot(tx - m.x, tz - m.z);
+  if (dist < 0.15) return dist;
+  let gx = tx;
+  let gz = tz;
+  m.pathAge += dt;
+  const clear = dist < 40 && physics.hasLineOfSight(m.x, m.y + 0.5, m.z, tx, m.y + 0.5, tz);
+  if (clear) {
+    m.path = [];
+  } else {
+    if (m.pathAge > 1.1) {
+      // Staggered, so a pack does not search in the same frame
+      m.pathAge = Math.random() * 0.4;
+      m.path = physics.findPath(m.x, m.z, tx, tz, 7000).slice(1);
+    }
+    while (m.path.length > 1 && Math.hypot(m.path[0][0] - m.x, m.path[0][1] - m.z) < 0.9) m.path.shift();
+    if (m.path.length) [gx, gz] = m.path[0];
+  }
+  const dx = gx - m.x;
+  const dz = gz - m.z;
+  const d = Math.max(0.01, Math.hypot(dx, dz));
+  m.yaw = Math.atan2(-dx, -dz);
+  const step = Math.min(d, speed * dt);
+  const mv = physics.resolveMove(m.x, m.z, m.x + (dx / d) * step, m.z + (dz / d) * step, m.y, radius);
   m.x = mv.x;
   m.z = mv.z;
+  return dist;
+}
+
+/** Closest player this monster can notice. Wave monsters always know where the noise is. */
+function preyFor(m: HostMonster, players: PlayerNetState[], range: number): PlayerNetState | null {
+  let best: PlayerNetState | null = null;
+  let bestD = m.id.startsWith('w') ? Infinity : range;
+  for (const p of players) {
+    const d = Math.hypot(p.x - m.x, p.z - m.z);
+    if (d < bestD) {
+      bestD = d;
+      best = p;
+    }
+  }
+  return best;
+}
+
+function patrol(m: HostMonster, speed: number, dt: number, physics: PhysicsWorld): void {
+  const wp = m.waypoints[m.wpIndex] ?? [m.x, m.z];
+  if (walkTo(m, wp[0], wp[1], speed, dt, physics) < 0.9) m.wpIndex = (m.wpIndex + 1) % Math.max(1, m.waypoints.length);
 }
 
 export function simulateHostMonsters(
@@ -132,17 +177,7 @@ export function simulateHostMonsters(
     // 1. TIME-ECHO (Residual human loop; explodes if touched or lit too long)
     // ------------------------------------------------------------------
     if (m.type === 'echo') {
-      const wp = m.waypoints[m.wpIndex] ?? [m.x, m.z];
-      const dx = wp[0] - m.x;
-      const dz = wp[1] - m.z;
-      const d = Math.hypot(dx, dz);
-      if (d < 0.6) {
-        m.wpIndex = (m.wpIndex + 1) % Math.max(1, m.waypoints.length);
-      } else {
-        m.yaw = Math.atan2(-dx, -dz);
-        m.x += (dx / d) * 1.45 * dt;
-        m.z += (dz / d) * 1.45 * dt;
-      }
+      patrol(m, 1.45, dt, physics);
 
       let touchedPlayer: PlayerNetState | null = null;
       for (const p of activePlayers) {
@@ -227,18 +262,8 @@ export function simulateHostMonsters(
       }
 
       const speed = m.aiState === 'HUNT' ? 4.65 : m.aiState === 'INVESTIGATE' ? 3.2 : 1.9;
-      const dx = targetPos[0] - m.x;
-      const dz = targetPos[1] - m.z;
-      const dist = Math.hypot(dx, dz);
-
-      if (dist < 0.8 && m.aiState === 'PATROL') {
-        m.wpIndex = (m.wpIndex + 1) % Math.max(1, m.waypoints.length);
-      } else if (dist > 0.2) {
-        m.yaw = Math.atan2(-dx, -dz);
-        const moved = physics.resolveMove(m.x, m.z, m.x + (dx / dist) * speed * dt, m.z + (dz / dist) * speed * dt, m.y, 0.42);
-        m.x = moved.x;
-        m.z = moved.z;
-      }
+      const dist = walkTo(m, targetPos[0], targetPos[1], speed, dt, physics, 0.42);
+      if (dist < 0.9 && m.aiState === 'PATROL') m.wpIndex = (m.wpIndex + 1) % Math.max(1, m.waypoints.length);
 
       if (m.attackCooldown <= 0) {
         for (const p of activePlayers) {
@@ -265,45 +290,22 @@ export function simulateHostMonsters(
       }
 
       m.aiState = 'UNOBSERVED_SPRINT';
-      let nearest: PlayerNetState | null = null;
-      let bestD = Infinity;
       if (lure) {
-        chaseLure(m, lure, 6.8, dt, physics);
+        if (Math.hypot(lure.x - m.x, lure.z - m.z) > 1.1) walkTo(m, lure.x, lure.z, 5.6, dt, physics, 0.42);
         continue;
       }
-      for (const p of activePlayers) {
-        const d = Math.hypot(p.x - m.x, p.z - m.z);
-        if (d < bestD) {
-          bestD = d;
-          nearest = p;
-        }
-      }
-
-      if (nearest && bestD > 0.2) {
-        const dx = nearest.x - m.x;
-        const dz = nearest.z - m.z;
-        m.yaw = Math.atan2(-dx, -dz);
-        const speed = 6.8;
-        const moved = physics.resolveMove(
-          m.x,
-          m.z,
-          m.x + (dx / bestD) * speed * dt,
-          m.z + (dz / bestD) * speed * dt,
-          m.y,
-          0.42
-        );
-        m.x = moved.x;
-        m.z = moved.z;
-
-        if (bestD < 1.45 && m.attackCooldown <= 0) {
-          m.attackCooldown = 2.6;
-          events.onDamagePlayer(nearest.id, 48, 8, 28);
-          // Quantum blink away 9m so player has a chance to turn & lock flashlight!
-          const angle = Math.random() * Math.PI * 2;
-          const bx = physics.resolveMove(m.x, m.z, m.x + Math.cos(angle) * 9, m.z + Math.sin(angle) * 9, m.y, 0.42);
-          m.x = bx.x;
-          m.z = bx.z;
-        }
+      const prey = preyFor(m, activePlayers, 36);
+      if (!prey) continue;
+      const near = walkTo(m, prey.x, prey.z, 5.6, dt, physics, 0.42);
+      if (near < 1.45 && m.attackCooldown <= 0) {
+        m.attackCooldown = 2.8;
+        events.onDamagePlayer(prey.id, 40, 8, 24);
+        // Quantum blink away, so the player gets a chance to turn around and lock it
+        const angle = Math.random() * Math.PI * 2;
+        const b = physics.resolveMove(m.x, m.z, m.x + Math.cos(angle) * 10, m.z + Math.sin(angle) * 10, m.y, 0.42);
+        m.x = b.x;
+        m.z = b.z;
+        m.path = [];
       }
       continue;
     }
@@ -321,34 +323,22 @@ export function simulateHostMonsters(
         }
       }
 
-      m.aiState = 'HUNT';
-      let nearest: PlayerNetState | null = null;
-      let bestD = Infinity;
       if (lure) {
-        chaseLure(m, lure, beamCount > 0 ? 2.1 : 5.1, dt, physics);
+        m.aiState = 'HUNT';
+        if (Math.hypot(lure.x - m.x, lure.z - m.z) > 1.1) walkTo(m, lure.x, lure.z, beamCount > 0 ? 2.1 : 5.1, dt, physics, 0.35);
         continue;
       }
-      for (const p of activePlayers) {
-        const d = Math.hypot(p.x - m.x, p.z - m.z);
-        if (d < bestD) {
-          bestD = d;
-          nearest = p;
-        }
+      const prey = preyFor(m, activePlayers, 34);
+      if (!prey) {
+        m.aiState = 'PATROL';
+        patrol(m, 2.2, dt, physics);
+        continue;
       }
-
-      if (nearest && bestD > 0.2) {
-        const dx = nearest.x - m.x;
-        const dz = nearest.z - m.z;
-        m.yaw = Math.atan2(-dx, -dz);
-        const speed = beamCount > 0 ? 2.1 : 5.1;
-        const moved = physics.resolveMove(m.x, m.z, m.x + (dx / bestD) * speed * dt, m.z + (dz / bestD) * speed * dt, m.y, 0.35);
-        m.x = moved.x;
-        m.z = moved.z;
-
-        if (bestD < 1.35 && m.attackCooldown <= 0) {
-          m.attackCooldown = 1.9;
-          events.onDamagePlayer(nearest.id, 22, 4, 12);
-        }
+      m.aiState = 'HUNT';
+      const near = walkTo(m, prey.x, prey.z, beamCount > 0 ? 2.1 : 5.1, dt, physics, 0.35);
+      if (near < 1.35 && m.attackCooldown <= 0) {
+        m.attackCooldown = 1.9;
+        events.onDamagePlayer(prey.id, 18, 4, 10);
       }
     }
   }

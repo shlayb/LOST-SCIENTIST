@@ -628,7 +628,7 @@ export function buildShophouses(x: number, z0: number, z1: number, face: 1 | -1,
   const signs: [string, string][] = [
     ['BATIK SEKAR JAGAD', 'Grosir & Eceran'],
     ['GUDEG BU MARNI', 'Buka 24 Jam'],
-    ['BAKPIA 2041', 'Oleh-oleh Khas Jogja'],
+    ['BAKPIA 75 TUGU', 'Oleh-oleh Khas Jogja'],
     ['ANGKRINGAN LIK DAR', 'Kopi Joss'],
     ['TOKO BUKU SUDIRMAN', 'Kitab & Alat Tulis'],
     ['BENGKEL SEPEDA ONTHEL', 'Servis & Onderdil'],

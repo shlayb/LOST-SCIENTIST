@@ -11,151 +11,110 @@ export const LORE_LOGS: LoreLogEntry[] = [
     id: 1,
     stage: 1,
     title: 'Selebaran Darurat Rektorat',
-    authorDate: 'Rektorat UGM, 13 Nov 2041, 22:15 WIB',
+    authorDate: 'Rektorat UGM, 13 November 2026, 22.15 WIB',
     content:
-      'Diberitahukan kepada seluruh mahasiswa yang masih berada di area GSP dan Perpustakaan: segera tinggalkan area kampus sebelum pukul 23:00 WIB. Getaran tremor dari arah utara bukan gempa tektonik biasa. Seluruh daya listrik gedung pusat dialihkan sementara ke fasilitas bawah tanah FMIPA.'
+      'Kepada seluruh mahasiswa yang masih berada di sekitar GSP dan Perpustakaan: tinggalkan kampus sebelum pukul 23.00. Getaran malam ini bukan gempa tektonik. Listrik gedung pusat dialihkan ke fasilitas bawah tanah FMIPA atas permintaan Prof. Wijaya.'
   },
   {
     id: 2,
     stage: 1,
     title: 'Catatan Saku Satpam Balairung',
-    authorDate: 'Pos Keamanan Bulaksumur, Jam Berhenti 23:45',
+    authorDate: 'Pos Bulaksumur, jam berhenti pukul 23.44',
     content:
-      'Jam tangan saya mati tepat pukul 23:45, tapi rasanya malam penuh abu ini sudah berlangsung berhari-hari. Tadi saya melihat siluet mahasiswa berlari di sela pilar Balairung. Waktu saya sorot senter terlalu lama, tubuhnya pecah seperti layar televisi rusak lalu menjerit memekakkan telinga. Jangan dekati bayangan itu!'
+      'Jam tangan saya mati tepat 23.44, tapi senja ini rasanya sudah berhari-hari. Tadi ada bayangan mahasiswa berlari di sela pilar. Waktu saya sorot terlalu lama, tubuhnya pecah seperti layar rusak lalu menjerit. Jangan dekati bayangan itu.'
   },
   {
     id: 3,
     stage: 2,
-    title: 'Rekaman Suara Mahasiswi Biologi',
-    authorDate: 'Taman Kebijaksanaan Lembah UGM, Siklus Tak Dikenal',
+    title: 'Rekaman Mahasiswi Biologi',
+    authorDate: 'Lembah UGM, tanpa tanggal',
     content:
-      'Kalau ada yang menemukan alat perekam ini... jangan berlari di jembatan kayu Lembah! Sesuatu di bawah pohon-pohon itu tumbuh menyatu dengan spora radiasi. Dia tidak punya mata, cahaya senter tidak mempengaruhinya, tapi telinganya luar biasa tajam. Tadi dia memanggil namaku melalui radio dengan suara persis rekan satu timku...'
+      'Kalau ada yang menemukan ini, jangan lari di jembatan. Sesuatu di bawah pohon tumbuh menyatu dengan sporanya. Dia tidak punya mata, tapi telinganya tajam sekali. Tadi dia memanggil namaku lewat radio, dengan suara teman sekamarku yang hilang dua hari lalu.'
   },
   {
     id: 4,
     stage: 2,
-    title: 'Memo Sintesis Cryo-Flora',
-    authorDate: 'Lab Rumah Kaca Biologi, Dr. Ratna',
+    title: 'Memo Sintesis Dr. Ratna',
+    authorDate: 'Lab Biologi, 14 November 2026',
     content:
-      'Eksperimen pendinginan isotop berhasil. Campuran berurutan ekstraksi [1: SIAN-LUMUT], [2: SULFUR-MERAPI], dan [3: ISOTOP-UNGU] mampu menyerap panas reaktor kuantum hingga mendekati nol mutlak. Saya simpan unit ekstraktornya di meja Kubah Utama Rumah Kaca. Nyalakan dulu kipas ventilasi luar agar sporanya menipis!'
+      'Pendingin isotopnya berhasil. Urutannya sian-lumut, sulfur Merapi, lalu isotop ungu. Campuran ini bisa menyerap panas mesin Wijaya. Saya tulis di papan rumah kaca, supaya ada yang bisa membacanya kalau saya sudah tidak bisa bicara.'
   },
   {
     id: 5,
     stage: 3,
-    title: 'Transkrip Proyek Sumbu Nol',
-    authorDate: 'Arsip Rahasia Teknik-MIPA, Oktober 2040',
+    title: 'Proyek Sumbu Nol',
+    authorDate: 'Arsip FMIPA, Oktober 2025',
     content:
-      'Garis imajiner Gunung Merapi – Tugu Pal Putih – Bulaksumur ternyata bukan sekadar simbol filosofis leluhur. Pengukuran interferometer kami membuktikan adanya jalur resonansi gravitasi mikro di sepanjang poros tersebut. Jika kita membuka jembatan Einstein-Rosen di titik ini, energi vakum yang dipanen tak terbatas—atau justru merobek waktu lokal.'
+      'Garis Merapi, Tugu, dan Bulaksumur ternyata bukan sekadar simbol. Pengukuran kami membuktikan ada resonansi gravitasi di sepanjang poros itu. Cetak biru yang saya terima dari sumber "NEO-2345" dirancang persis untuk titik ini. Siapa pun pengirimnya, dia tahu tempat ini dengan baik.'
   },
   {
     id: 6,
     stage: 3,
-    title: 'Protokol Pengamat Kuantum',
-    authorDate: 'Divisi Keamanan Bawah Tanah FMIPA, DARURAT',
+    title: 'Protokol Pengamat',
+    authorDate: 'Keamanan Bawah Tanah FMIPA',
     content:
-      'PERINGATAN KERAS: Entitas padat di Sektor Fisika bersifat Observer-Locked (Terikat-Pengamat). Fungsi gelombangnya runtuh menjadi patung batu tak bergerak SELAMA foton cahaya senter dan mata manusia menatapnya secara langsung. Jangan berpaling bersama-sama, gunakan operator Ruang CCTV untuk menutup pintu sekat!'
+      'Entitas di Sektor Fisika terikat pada pengamat. Dia menjadi batu selama ada cahaya dan mata yang menatapnya. Jangan berpaling bersama-sama. Jangan berkedip bersama-sama.'
   },
   {
     id: 7,
     stage: 3,
-    title: 'Cetak Biru Reaktor Cincin MK-I',
-    authorDate: 'Lab Fisika Kuantum, Prof. Wijaya (13 Nov 2041)',
+    title: 'Surat yang Tidak Terkirim',
+    authorDate: 'Prof. Wijaya, 13 November 2026',
     content:
-      'Skema Kumparan Superkonduktor Ganda. Catatan Akhir: Reaktor bawah tanah kami gagal distabilkan malam ini. Desain ini saya enkripsi dengan penanda digital "NEO-2345" dan saya pancarkan lewat gelombang takion ke masa depan, berharap ilmuwan tiga abad mendatang datang kemari untuk memutus paradoks ini.'
+      'Untuk lima orang di dalam cahaya. Saya melihat wajah kalian sebelum tanahnya robek. Kalian ketakutan, sama seperti saya. Saya tidak tahu siapa yang memulai semua ini, kalian atau saya. Mungkin memang tidak ada yang memulai.'
   },
   {
     id: 8,
     stage: 4,
-    title: 'Kotak Hitam Helm Neo-Nusantara',
-    authorDate: 'Bunderan UGM, Stempel Waktu: 2345 (Korosi Berat)',
+    title: 'Kotak Hitam Helm Berkarat',
+    authorDate: 'Bunderan UGM, stempel waktu 2345',
     content:
-      'LOG AUDIO KRU 2345 — SIKLUS KE-4: Ini rekaman suara kalian sendiri! Dengarkan! Helm berkarat di Bunderan ini milik kita dari percobaan sebelumnya! Setiap kali kita hanya kabur pulang ke 2345 tanpa menyelaraskan kunci poros di Tugu Jogja, lingkaran waktu ini melempar kita kembali ke kawah GSP. Cari 5 digit Kode Harmonik di dasar Tugu!'
+      'Siklus ketiga. Ini suara kita sendiri. Kita pulang, tapi perangnya masih ada. Setiap kali kita hanya pulang, mesinnya mengirim cetak biru itu lagi ke masa lalu. Cari lima angka di dasar Tugu. Jangan mengulang kesalahan kami.'
   },
   {
     id: 9,
     stage: 4,
-    title: 'Jurnal Badai Poros Tugu',
-    authorDate: 'Pos Pengamatan Jalan Jend. Sudirman',
+    title: 'Jurnal Badai Poros',
+    authorDate: 'Pos Pengamatan Jalan Sudirman',
     content:
-      'Gelombang kejut Chrono-Wave memancar dari puncak Tugu tepat setiap 30 detik. Berlindunglah di balik bangkai bus atau tembok beton tebal saat sirene rendah berbunyi! Untuk menyeberangi jembatan sungai yang runtuh, putar kedua Katup Jangkar Tachyon agar jembatan memantul kembali ke wujud utuhnya di tahun 2041.'
+      'Gelombangnya keluar dari puncak Tugu, teratur seperti napas. Berlindung di balik bangkai bus atau di dalam bangunan saat sirene berbunyi. Jembatannya masih ada, hanya tidak di tahun ini. Dua katup di bibir jurang bisa menariknya kembali.'
   },
   {
     id: 10,
     stage: 4,
-    title: 'Prasasti Harmonik Sumbu Filosofis',
-    authorDate: 'Pelataran Tugu Pal Putih Yogyakarta',
+    title: 'Prasasti Sumbu Filosofis',
+    authorDate: 'Pelataran Tugu Pal Putih',
     content:
-      'Lima angka penyatu ruang dan waktu yang terbelah: Dua sisi gunung dan samudra (2), Tiga poros kehidupan (3), Empat penjuru mata angin Tugu (4), Lima jiwa penjaga ilmu (5), kembali ke Titik Nol (0). Masukkan kode harmonik [ 2 3 4 5 0 ] pada terminal akhir portal di GSP untuk menyelamatkan kedua zaman!'
+      'Dua sisi, gunung dan samudra. Tiga poros kehidupan. Empat penjuru mata angin. Lima penjaga ilmu. Lalu kembali ke nol. Siapa yang menyelaraskan kelimanya tidak perlu memilih zaman mana yang harus diselamatkan.'
   }
 ];
 
-export const PROLOGUE = {
-  place: 'Stasiun Riset Orbital Neo-Nusantara',
-  time: '26 Desember 2345, pukul 23.44 WIB',
-  lines: [
-    'Uji coba Portal Einstein-Rosen MK-IV berjalan sempurna sampai angka 99%.',
-    'Lalu sesuatu di seberang sana menjawab. Resonansi asing membajak koordinat dan menarik kalian ke sinyal tua di permukaan Bumi:',
-    'Cincin portal meledak. Kalian jatuh menembus lipatan waktu.'
-  ],
-  coords: '7°46′14″ LS, 110°22′40″ BT',
-  zone: 'Bulaksumur, Yogyakarta. Zona mati sejak 2041.'
-};
-
-export const STAGE_TITLES: Record<number, { name: string; subtitle: string; introRadio: string }> = {
-  1: {
-    name: 'Kawah GSP & Balairung',
-    subtitle: 'Grha Sabha Pramana, kampus UGM yang membeku di senja abu',
-    introRadio: 'Visor aktif! Portal kita hancur di tengah lapangan GSP. Cari rangka inti di tangga gedung, nyalakan 3 kapasitor, dan sinkronkan radar!'
-  },
-  2: {
-    name: 'Hutan Spora Lembah',
-    subtitle: 'Jembatan Lembah UGM & Kompleks Rumah Kaca Bermutasi',
-    introRadio: 'Jangan lari di jembatan kayu! Ada Siren Lembah buta yang memburu suara—dan hati-hati kalau ada pesan radio aneh yang meniru nama kita.'
-  },
-  3: {
-    name: 'Basement Teknik & FMIPA',
-    subtitle: 'Lorong Utilitas Bawah Tanah, Ruang CCTV & Lab Gravitasi Kuantum',
-    introRadio: 'Gelap gulita... Ingat protokol: patung Chrono-Stalker membeku HANYA saat disorot senter dan ditatap. Gunakan Ruang Kontrol CCTV untuk buka sekat!'
-  },
-  4: {
-    name: 'Bunderan UGM ke Tugu Jogja',
-    subtitle: 'Poros Sumbu Filosofis di Pusat Badai Gelombang Waktu',
-    introRadio: 'Puncak Tugu Jogja memancarkan gelombang kejut tiap 30 detik! Berlindung di balik bangkai bus saat sirene berbunyi, dan aktifkan katup waktu jembatan!'
-  },
-  5: {
-    name: 'Badai Merapi di GSP',
-    subtitle: 'Pertahanan Pilon Portal & Keputusan Akhir Paradoks 2345',
-    introRadio: 'Semua komponen siap! Pasang ke inti Portal GSP dan jaga ke-3 Pilon Penstabil dari serbuan anomali sampai daya mencapai 100%!'
-  }
-};
-
 export const ENDING_SCRIPTS: Record<'A' | 'B' | 'C', { title: string; subtitle: string; body: string }> = {
   A: {
-    title: 'Pulang ke Tahun 2345',
-    subtitle: 'Selamat dari Reruntuhan, Namun Lingkaran Waktu Tetap Terbuka',
-    body: `Tim ilmuwan melompat menembus gerbang biru tepat sebelum gelombang kegelapan Merapi menelan Lapangan GSP.
+    title: 'Pulang ke 2345',
+    subtitle: 'Kalian selamat. Lingkarannya juga.',
+    body: `Portal menutup di belakang kalian. Bunkernya masih berasap, dan suara tembakan di koridor terdengar persis seperti saat kalian pergi.
 
-Kalian terbangun di lantai metalik Laboratorium Orbital Neo-Nusantara tahun 2345. Kalian selamat.
-Namun di luar jendela observasi Bumi, kawah gelap di pulau Jawa bagian selatan masih tercatat sebagai Zona Mati sejak abad ke-21.
+Sebelum padam, mesinnya mengirim satu paket data ke masa lalu. Cetak biru, untuk seorang profesor yang belum pernah kalian temui. Tidak ada yang menekan tombolnya.
 
-Lebih mengerikan lagi... di indikator kotak hitam helm kalian, sebuah sinyal SOS baru saja masuk dari koordinat 7°46'14" LS — dengan tanda suara milik kalian sendiri. Lingkaran waktu belum sepenuhnya terputus.`
+Di helm Raka, kotak hitamnya mulai merekam lagi. Siklus kelima.`
   },
   B: {
-    title: 'Penjaga Sumbu Abadi',
-    subtitle: 'Pengorbanan Heroik Menyegel Retakan Kuantum Yogyakarta',
-    body: `Alih-alih melarikan diri ke tahun 2345, kalian membalikkan polaritas cincin portal di tengah kepungan makhluk anomali.
+    title: 'Penjaga Bulaksumur',
+    subtitle: 'Perang itu tidak pernah terjadi',
+    body: `Kalian membalik polaritas cincin dan menyegel retakannya dari sisi ini. Abu berhenti turun. Bayangan-bayangan di antara pilar Balairung memudar, satu per satu, seperti orang yang akhirnya boleh tidur.
 
-Cahaya putih menyilaukan menyapu dari Lapangan GSP, melewati Bunderan, hingga menyatukan kembali puncak Tugu Pal Putih. Badai abu berhenti. Monster dan distorsi waktu lenyap selamanya.
+Tanpa kawah, tidak ada kristal. Tanpa kristal, tidak ada perang. Tanpa perang, tidak ada yang pernah membuat portal di tahun 2345.
 
-Saat fajar menyingsing pertama kalinya di atas atap Joglo GSP dan pilar Balairung, jalan pulang ke tahun 2345 telah tertutup. Kalian tertinggal di abad ke-21 sebagai pahlawan tanpa nama yang menyelamatkan Yogyakarta dari kehancuran abadi.`
+Lima orang asing tinggal di kampus yang rusak dan mulai memperbaikinya, satu gedung demi satu gedung. Tidak ada buku sejarah yang mencatat nama mereka.`
   },
   C: {
-    title: 'Paradoks Terpecahkan',
-    subtitle: 'Harmoni Sumbu Filosofis — Dua Zaman Terselamatkan',
-    body: `Kode Harmonik [ 2 - 3 - 4 - 5 - 0 ] dari prasasti Tugu Jogja dikunci ke konsol utama Portal GSP!
+    title: 'Kembali ke Nol',
+    subtitle: 'Dua zaman, satu fajar',
+    body: `Dua, tiga, empat, lima, nol. Nada gamelan merambat dari Tugu sampai ke puncak Merapi, dan tanah yang robek itu menutup.
 
-Nada resonansi gamelan murni menggema dari kawah Bulaksumur hingga puncak Gunung Merapi. Gelombang takion menyegel retakan reaktor bawah tanah tahun 2041 tanpa merusak jembatan ruang-waktu menuju masa depan.
+Pukul 23.44, 13 November 2026, mesin di bawah FMIPA mati dengan tenang. Tidak ada ledakan. Seorang profesor melihat lima orang di dalam cahaya, melambaikan tangan, lalu mencabut kabelnya untuk selamanya.
 
-Ketika tim kalian melangkah keluar dari cahaya portal di tahun 2345, alarm darurat stasiun telah tiada. Kalian menatap layar hologram Bumi tahun 2345: Yogyakarta masih berdiri utuh, hijau, dan hidup—dengan Gedung Balairung dan Tugu Pal Putih yang tetap abadi melintasi tiga abad sejarah.`
+Kalian membuka mata di tahun 2345. Tidak ada sirene. Dari jendela, Yogyakarta berdiri utuh dan hijau, dengan Balairung dan Tugu di tempatnya. Seseorang di koridor bertanya kenapa kalian menangis.`
   }
 };

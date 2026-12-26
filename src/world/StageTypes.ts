@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { HostMonster } from '../entities/MonsterAI';
+import type { PuzzleId } from './Missions';
+import type { MapInfo, WorldKit } from './WorldKit';
 import type { ItemId } from '../items/ItemDefs';
-import { FxKind, PlayerNetState } from '../net/protocol';
+import { FxKind, MonsterKind, PlayerNetState } from '../net/protocol';
 import { Builder } from '../render/Builder';
 import { MAT } from '../render/Landmarks';
 import { createGlowMaterial, createSurfaceMaterial } from '../render/SurfaceMaterial';
 
-export type ModalKind = 'cctv' | 'reagent' | 'ending';
+export type ModalKind = 'puzzle' | 'ending';
 
 export interface InteractableItem {
   id: string;
@@ -19,6 +21,8 @@ export interface InteractableItem {
   fastRole?: 'engineer' | 'archivist';
   modalType?: ModalKind;
   logId?: number;
+  /** Puzzle to open, for modal interactables. */
+  puzzle?: { id: PuzzleId; level: number; task: string };
   /** Set when interacting puts an item into the player's inventory. */
   pickup?: ItemId;
   isObjectiveTarget?: boolean;
@@ -33,6 +37,10 @@ export interface HostStageHelpers {
   collectLog: (logId: number) => void;
   advanceToStage: (nextStage: number) => void;
   triggerEnding: (ending: 'A' | 'B' | 'C') => void;
+  cutscene: (id: string) => void;
+  checkpoint: () => void;
+  spawnMonster: (kind: MonsterKind, x: number, z: number, wave: boolean) => void;
+  clearWave: () => void;
   damagePlayer: (playerId: string, hpLoss: number, batLoss: number, stabLoss: number) => void;
   giveBattery: (playerId: string, amount: number) => void;
 }
@@ -40,9 +48,12 @@ export interface HostStageHelpers {
 export interface BuiltStage {
   stageIndex: number;
   ambientBright: (timeSec: number, flags: Record<string, boolean | number | string>) => boolean;
+  map: MapInfo;
+  kit: WorldKit;
   spawnPoints: [number, number, number][];
   interactables: InteractableItem[];
-  initialMonsters: HostMonster[];
+  /** Distance at which scenery is streamed out. */
+  range: number;
   updateVisuals: (timeSec: number, dt: number, flags: Record<string, boolean | number | string>, portalCharge: number) => void;
   updateHostLogic: (
     dt: number,
@@ -51,7 +62,7 @@ export interface BuiltStage {
     players: PlayerNetState[],
     monsters: HostMonster[],
     helpers: HostStageHelpers
-  ) => { objective: string; subObjective: string; alertBanner: string; stormTimer: number; portalCharge: number };
+  ) => { objective: string; subObjective: string; progress: string; alertBanner: string; stormTimer: number; portalCharge: number };
   onInteract: (
     id: string,
     player: PlayerNetState,

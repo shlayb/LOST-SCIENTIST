@@ -12,6 +12,7 @@ export class InputManager {
   private canvas: HTMLCanvasElement;
   private releasing = false;
   private retryTimer = 0;
+  private lockedAt = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -35,9 +36,11 @@ export class InputManager {
 
     window.addEventListener('mousemove', (e) => {
       if (this.uiBlocking || !this.locked) return;
+      // Some browsers report one huge jump right after the lock is taken
+      if (Math.abs(e.movementX) > 400 || Math.abs(e.movementY) > 400) return;
       const sens = 0.0022 * this.sensitivity;
       this.yaw -= e.movementX * sens;
-      this.pitch = Math.max(-1.38, Math.min(1.38, this.pitch - e.movementY * sens));
+      this.pitch = Math.max(-1.45, Math.min(1.45, this.pitch - e.movementY * sens));
     });
 
     window.addEventListener('mousedown', (e) => {
@@ -61,11 +64,17 @@ export class InputManager {
     );
 
     document.addEventListener('pointerlockchange', () => {
-      if (this.locked) return;
+      if (this.locked) {
+        this.lockedAt = performance.now();
+        return;
+      }
       this.keys.clear();
       const byGame = this.releasing;
       this.releasing = false;
-      if (!byGame) this.onLockLost?.();
+      if (byGame) return;
+      // A lock that is dropped the instant it was granted is the browser's doing, not the player's
+      if (performance.now() - this.lockedAt < 250) this.requestPointerLock(3);
+      else this.onLockLost?.();
     });
   }
 

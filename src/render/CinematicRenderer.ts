@@ -132,6 +132,8 @@ export class CinematicRenderer {
   private frameAvg = 16;
   private sampleTime = 0;
   private lastFrame = 0;
+  private frame = 0;
+  private lastScene: THREE.Scene | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
@@ -161,6 +163,13 @@ export class CinematicRenderer {
 
   setQuality(q: GraphicsQuality): void {
     this.quality = q;
+    const samples = q === 'light' ? 0 : 4;
+    for (const t of [this.composer.renderTarget1, this.composer.renderTarget2]) {
+      if (t.samples !== samples) {
+        t.samples = samples;
+        t.dispose();
+      }
+    }
     this.applySize();
   }
 
@@ -228,6 +237,14 @@ export class CinematicRenderer {
       }
     }
 
+    // The sun barely moves: refreshing its shadow map every few frames halves the geometry work
+    const sunLight = this.atmosphere?.sun;
+    if (sunLight) {
+      sunLight.shadow.autoUpdate = false;
+      if (scene !== this.lastScene || this.frame % (this.quality === 'high' ? 1 : this.quality === 'light' ? 4 : 2) === 0) sunLight.shadow.needsUpdate = true;
+    }
+    this.frame++;
+    this.lastScene = scene;
     this.scenePass.scene = scene;
     this.composer.render();
   }

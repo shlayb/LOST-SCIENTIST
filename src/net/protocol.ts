@@ -258,6 +258,7 @@ export interface WorldSnapshot {
   flags: Record<string, boolean | number | string>;
   objectiveText: string;
   subObjectiveText: string;
+  progressText: string;
   alertBanner: string;
   stormTimer: number;
   portalCharge: number;
@@ -273,8 +274,11 @@ export type NetMessage =
   | { type: 'LOBBY_STATE'; roomCode: string; stageIndex: number; highestStage: number; players: LobbyPlayerInfo[]; collectedLogs: number[] }
   | { type: 'UPDATE_LOBBY_CHOICE'; role: ScientistRole; ready: boolean }
   | { type: 'HOST_SET_STAGE'; stageIndex: number }
-  | { type: 'LAUNCH_EXPEDITION'; stageIndex: number; collectedLogs: number[] }
-  | { type: 'STAGE_TRANSITION'; stageIndex: number; collectedLogs: number[] }
+  | { type: 'CUTSCENE'; id: string; token: number }
+  | { type: 'CUTSCENE_DONE'; token: number }
+  | { type: 'CUTSCENE_WAIT'; names: string }
+  | { type: 'CUTSCENE_END'; token: number }
+  | { type: 'STAGE_TRANSITION'; spawn: [number, number] | null; stageIndex: number; collectedLogs: number[] }
   | { type: 'CLIENT_INPUT'; x: number; y: number; z: number; yaw: number; pitch: number; flashlightOn: boolean; crouching: boolean; sprinting: boolean; noiseRadius: number; held: ItemId | null }
   | { type: 'WORLD_SNAPSHOT'; snapshot: WorldSnapshot }
   | { type: 'INTERACT_ACTION'; targetId: string; actionKind: 'instant' | 'complete_hold' | 'modal_submit'; value?: string | number }

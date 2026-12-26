@@ -1,4 +1,6 @@
 # UI/UX VISOR SPECIFICATION & PROCEDURAL AUDIO DESIGN
+
+> **Catatan cerita:** alur, tahun, dan misi di dokumen ini sudah diganti. Versi yang berlaku ada di `src/story/`.
 # **LOST SCIENTIST: BULAKSUMUR 2345**
 
 Dokumen ini mendefinisikan antarmuka pengguna (*Helmet Visor HUD*, Lobby Multipemain, Modal Puzzle, CCTV) serta resep sintetis **Web Audio API** agar game memiliki atmosfer suara horor kelas atas tanpa satu pun file audio eksternal.

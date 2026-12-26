@@ -1,26 +1,8 @@
 import type { PhysicsWorld } from '../core/PhysicsAABB';
+import type { MapInfo } from '../world/WorldKit';
 import type { TrackTarget } from '../items/Tracking';
 
-const S = 7; // static layer resolution, pixels per metre
-
-interface StageMap {
-  ground: string;
-  paths: [number, number, number, number][];
-  labels: [string, number, number][];
-}
-
-/** Paved areas (centre and size) and landmark names, matching the stage geometry. */
-const MAPS: Record<number, StageMap> = {
-  1: {
-    ground: '#3d3830',
-    paths: [[0, 18.5, 9, 62], [23, 12, 40, 7], [-22.5, -28, 7, 50], [-7, -39.5, 38, 7], [0, -56, 33, 32]],
-    labels: [['GSP', 0, -26], ['Balairung', 0, -58], ['Portal', 0, 22], ['Gerbang Lembah', 40, 5]]
-  },
-  2: { ground: '#2c3a2e', paths: [[30, -6, 18, 18]], labels: [['Rumah Kaca', 30, -6], ['Lembah', 0, 30], ['Terowongan', 44, 5]] },
-  3: { ground: '#33363a', paths: [], labels: [['CCTV', 0, 0], ['Teknik', -30, -26], ['Lab Kuantum', 30, -26], ['Keluar', 0, -36]] },
-  4: { ground: '#37333f', paths: [[0, 0, 30, 172]], labels: [['Bunderan', 0, 72], ['Jembatan', 0, 8], ['Tugu', 0, -60]] },
-  5: { ground: '#40322f', paths: [[0, 6, 42, 34]], labels: [['GSP', 0, -34], ['Portal', 0, 4]] }
-};
+const S = 5; // static layer resolution, pixels per metre
 
 export interface MapFrame {
   x: number;
@@ -40,6 +22,7 @@ export class MapView {
   private hx = 1;
   private hz = 1;
   private stage = 1;
+  private info: MapInfo | null = null;
   private physics: PhysicsWorld | null = null;
   private icons = new Map<string, HTMLImageElement>();
 
@@ -52,7 +35,8 @@ export class MapView {
   }
 
   /** Bakes the floor plan from the collision world, so the map can never disagree with the level. */
-  load(stage: number, physics: PhysicsWorld): void {
+  load(stage: number, physics: PhysicsWorld, map: MapInfo): void {
+    this.info = map;
     this.stage = stage;
     this.physics = physics;
     this.hx = physics.boundsHalfX + 1.2;
@@ -61,7 +45,6 @@ export class MapView {
     c.width = this.hx * 2 * S;
     c.height = this.hz * 2 * S;
     const g = c.getContext('2d')!;
-    const map = MAPS[stage] ?? MAPS[1];
     const rect = (cx: number, cz: number, w: number, d: number) => g.fillRect((cx - w / 2 + this.hx) * S, (cz - d / 2 + this.hz) * S, w * S, d * S);
 
     g.fillStyle = map.ground;
@@ -103,7 +86,7 @@ export class MapView {
 
   /** Turning, player-centred map for the corner of the screen. */
   drawMini(canvas: HTMLCanvasElement, f: MapFrame, t: number): void {
-    const range = this.stage === 3 ? 24 : 32;
+    const range = this.stage === 3 ? 26 : 38;
     this.draw(canvas, f, t, canvas.width / 2, canvas.height * 0.58, canvas.width / 2 / range, f.yaw, f.x, f.z, true);
   }
 
@@ -134,7 +117,7 @@ export class MapView {
     // Doors and bridges change while playing
     for (const c of this.physics?.colliders ?? []) {
       if (!c.id) continue;
-      if (c.id.startsWith('door')) {
+      if (c.minY >= 0) {
         g.fillStyle = c.enabled ? '#ffb066' : 'rgba(166,224,124,0.55)';
         g.fillRect(c.minX * k, (c.minZ - 0.3) * k, (c.maxX - c.minX) * k, (c.maxZ - c.minZ + 0.6) * k);
       } else {
@@ -158,11 +141,11 @@ export class MapView {
 
     if (!mini) {
       g.textAlign = 'center';
-      g.font = "700 21px 'Archivo Variable', sans-serif";
+      g.font = "700 19px 'Archivo Variable', sans-serif";
       g.lineWidth = 5;
       g.strokeStyle = 'rgba(17,18,29,0.75)';
       g.fillStyle = 'rgba(251,241,226,0.92)';
-      for (const [name, x, z] of (MAPS[this.stage] ?? MAPS[1]).labels) {
+      for (const [name, x, z] of this.info?.labels ?? []) {
         const [px, py] = at(x, z);
         g.strokeText(name, px, py + 7);
         g.fillText(name, px, py + 7);

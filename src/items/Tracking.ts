@@ -45,7 +45,7 @@ export function trackTargets(role: ScientistRole, items: InteractableItem[], sna
       out.push({ id: it.id, kind: 'item', item: it.pickup, label: ITEMS[it.pickup].name, css: ITEMS[it.pickup].css, x: it.x, y: it.y, z: it.z });
     } else if (t.logs && it.logId && !snap.flags[`log_${it.logId}_read`]) {
       out.push({ id: it.id, kind: 'log', label: 'Dokumen', css: '#f4e3bd', x: it.x, y: it.y, z: it.z });
-    } else if (t.crate && it.id === 'supply_crate' && !snap.flags.supply_crate) {
+    } else if (t.crate && it.id.startsWith('crate_') && !snap.flags[it.id]) {
       out.push({ id: it.id, kind: 'crate', label: 'Peti darurat', css: '#b7c58a', x: it.x, y: it.y, z: it.z });
     }
   }

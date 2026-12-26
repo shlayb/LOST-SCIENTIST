@@ -456,11 +456,7 @@ export class Atmosphere {
     this.sky.visible = !m.indoor;
 
     scene.fog = new THREE.FogExp2(m.fogColor, m.fogDensity);
-    atmosUniforms.uSunDir.value.copy(sunDir);
-    atmosUniforms.uFogSun.value.setHex(m.fogSun);
-    atmosUniforms.uFogHeight.value = m.fogHeight;
-    atmosUniforms.uAsh.value = m.ash;
-    atmosUniforms.uAshTint.value.setHex(m.ashTint);
+    this.apply();
 
     this.hemi = new THREE.HemisphereLight(m.hemiSky, m.hemiGround, m.hemiIntensity);
     this.sun = new THREE.DirectionalLight(m.sunColor, m.sunIntensity);
@@ -485,6 +481,16 @@ export class Atmosphere {
       scene.add(makeDust(Math.round(420 * m.embers), new THREE.Vector3(50, 24, 50), new THREE.Color(6, 1.9, 0.45), 0.045, -0.7, 0.95, true));
     }
     this.follow(new THREE.Vector3());
+  }
+
+  /** Points the shared surface uniforms at this mood; needed again after another scene was shown. */
+  apply(): void {
+    const m = this.mood;
+    atmosUniforms.uSunDir.value.set(...m.sunDir).normalize();
+    atmosUniforms.uFogSun.value.setHex(m.fogSun);
+    atmosUniforms.uFogHeight.value = m.fogHeight;
+    atmosUniforms.uAsh.value = m.ash;
+    atmosUniforms.uAshTint.value.setHex(m.ashTint);
   }
 
   /** Keeps the shadow frustum centred on the viewer, snapped to texels so edges do not crawl. */

@@ -4,13 +4,16 @@ import { SaveData } from '../core/SaveManager';
 import {
   ALL_ROLES,
   LobbyPlayerInfo,
-  MonsterNetState,
   PlayerNetState,
   ROLE_META,
   ScientistRole,
   WorldSnapshot
 } from '../net/protocol';
-import { ENDING_SCRIPTS, LORE_LOGS, PROLOGUE, STAGE_TITLES } from '../world/LoreLogsData';
+import { ENDING_SCRIPTS, LORE_LOGS } from '../world/LoreLogsData';
+import { CHAPTERS } from '../story/Chapters';
+import type { MapInfo } from '../world/WorldKit';
+import type { PuzzleId } from '../world/Missions';
+import { mountPuzzle, PUZZLE_TITLE } from './Puzzles';
 import { INVENTORY_SLOTS, ITEMS } from '../items/ItemDefs';
 import type { GameArt } from '../render/Icons';
 import type { PhysicsWorld } from '../core/PhysicsAABB';
@@ -24,9 +27,9 @@ export function escapeHtml(text: string): string {
 }
 
 const GRAPHICS_LABEL: Record<GraphicsQuality, string> = { auto: 'Otomatis', high: 'Tinggi', light: 'Ringan' };
-const REAGENT_LABEL: Record<string, string> = { CYAN: 'Sian-Lumut', SULFUR: 'Sulfur-Merapi', VIOLET: 'Isotop-Ungu' };
-
 const pingClass = (ms: number): string => (ms > 180 ? 'bad' : ms > 90 ? 'mid' : 'ok');
+/** Story characters keep their own colour in the radio feed. */
+const WHO: Record<string, string> = { Aris: '#7fc4e6', Maya: '#f0894a', Sari: '#8fc97a', Raka: '#e8bc54', Bima: '#e2644c' };
 const SKILL_KEYS = ['Q', 'R', 'Z'] as const;
 const key = (k: string) => `<kbd>${k}</kbd>`;
 
@@ -66,9 +69,11 @@ export interface UICallbacks {
   onStartSolo: () => void;
   onSelectRole: (role: ScientistRole, ready: boolean) => void;
   onHostChangeStage: (stage: number) => void;
-  onHostLaunch: () => void;
+  onHostLaunch: (resume: boolean) => void;
   onLeaveLobby: () => void;
-  onPrologueContinue: () => void;
+  onCutsceneAdvance: () => void;
+  onCutsceneSkip: () => void;
+  onPuzzleSound: (kind: 'tick' | 'fail' | 'gong', note?: number) => void;
   onModalSubmit: (targetId: string, value: string) => void;
   onCloseModal: () => void;
   onSendChat: (text: string) => void;
@@ -87,12 +92,13 @@ export class GameUI {
   private chatOpen = false;
   private radioHistory: { sender: string; text: string; isMimic?: boolean; isSystem?: boolean; at: number }[] = [];
   private lastHtml: Record<string, string> = {};
-  private latestFlags: WorldSnapshot['flags'] | null = null;
   private art: GameArt | null = null;
   private map = new MapView();
   private bigMap = false;
   private netAt = 0;
   private pauseEl: HTMLElement | null = null;
+  private cineEl: HTMLElement | null = null;
+  private dropPuzzle: (() => void) | null = null;
   private pausedAt = 0;
   private lastInv: string[] = [];
   private merapiDeg = 0;
@@ -100,7 +106,6 @@ export class GameUI {
 
   // Cached HUD DOM nodes for fast 60fps updates
   private hudEls: Record<string, HTMLElement> = {};
-  private cctvCanvas: HTMLCanvasElement | null = null;
 
   constructor(root: HTMLElement, markersLayer: HTMLElement, cracksOverlay: HTMLElement, cb: UICallbacks) {
     this.root = root;
@@ -119,7 +124,7 @@ export class GameUI {
   }
 
   isModalOrChatOpen(): boolean {
-    return this.activeScreen !== 'hud' || this.activeModal !== null || this.chatOpen || this.pauseEl !== null;
+    return this.activeScreen !== 'hud' || this.activeModal !== null || this.chatOpen || this.pauseEl !== null || this.cineEl !== null;
   }
 
   setArt(art: GameArt): void {
@@ -294,7 +299,7 @@ export class GameUI {
       const ok = collected.includes(l.id);
       return ok
         ? `<li><h3>${l.title}</h3><p class="meta">${l.authorDate}</p><p>${l.content}</p></li>`
-        : `<li class="missing"><h3>Dokumen ${l.id} belum ditemukan</h3><p class="meta">Cari di stage ${l.stage}</p></li>`;
+        : `<li class="missing"><h3>Dokumen ${l.id} belum ditemukan</h3><p class="meta">Cari di bab ${l.stage}</p></li>`;
     }).join('')}</ol>`;
   }
 
@@ -322,7 +327,8 @@ export class GameUI {
     isHost: boolean,
     stageIndex: number,
     highestStage: number,
-    players: LobbyPlayerInfo[]
+    players: LobbyPlayerInfo[],
+    run: { stage: number; mission: number } | null = null
   ): void {
     this.activeScreen = 'lobby';
     const me = players.find((p) => p.id === localId) ?? players[0];
@@ -360,19 +366,19 @@ export class GameUI {
       return `<li style="--role:${ROLE_META[p.role].cssColor}">${this.portrait(p.role)}<div><b>${escapeHtml(p.name)}</b><small class="${p.ready || p.isHost ? 'ok' : ''}">${state}</small></div></li>`;
     }).join('');
 
-    const st = STAGE_TITLES[stageIndex] ?? STAGE_TITLES[1];
+    const st = CHAPTERS[stageIndex] ?? CHAPTERS[1];
 
     this.root.innerHTML = `
       <main class="screen lobby" style="--role:${mine.cssColor}">
         <header class="lobby-top">
           <div class="mission">
             <span class="stage-no">${stageIndex}</span>
-            <div><h2>${st.name}</h2><p>${st.subtitle}</p></div>
+            <div><h2>${st.title}</h2><p>${st.subtitle}</p></div>
             ${
               isHost && highestStage > 1
                 ? `<div class="stepper">
-                    <button id="btn-prev-st" aria-label="Stage sebelumnya" ${stageIndex <= 1 ? 'disabled' : ''}>‹</button>
-                    <button id="btn-next-st" aria-label="Stage berikutnya" ${stageIndex >= highestStage ? 'disabled' : ''}>›</button>
+                    <button id="btn-prev-st" aria-label="Bab sebelumnya" ${stageIndex <= 1 ? 'disabled' : ''}>‹</button>
+                    <button id="btn-next-st" aria-label="Bab berikutnya" ${stageIndex >= highestStage ? 'disabled' : ''}>›</button>
                   </div>`
                 : ''
             }
@@ -397,7 +403,9 @@ export class GameUI {
           <div class="heroes">${cards}</div>
           ${
             isHost
-              ? `<button id="btn-launch" class="plate primary go"><b>Mulai</b></button>`
+              ? `<div class="launch">${
+                  run ? `<button id="btn-resume" class="plate primary go"><b>Lanjutkan</b><small>Bab ${run.stage}, misi ${run.mission + 1}</small></button>` : ''
+                }<button id="btn-launch" class="plate ${run ? 'small' : 'primary go'}"><b>${stageIndex === 1 ? (run ? 'Mulai dari awal' : 'Mulai') : `Mulai bab ${stageIndex}`}</b></button></div>`
               : `<button id="btn-ready" class="plate primary go"><b>${me?.ready ? 'Batal siap' : 'Siap'}</b></button>`
           }
         </footer>
@@ -423,7 +431,8 @@ export class GameUI {
     if (isHost) {
       document.getElementById('btn-prev-st')?.addEventListener('click', () => this.cb.onHostChangeStage(stageIndex - 1));
       document.getElementById('btn-next-st')?.addEventListener('click', () => this.cb.onHostChangeStage(stageIndex + 1));
-      document.getElementById('btn-launch')!.addEventListener('click', () => this.cb.onHostLaunch());
+      document.getElementById('btn-launch')!.addEventListener('click', () => this.cb.onHostLaunch(false));
+      document.getElementById('btn-resume')?.addEventListener('click', () => this.cb.onHostLaunch(true));
     } else {
       document.getElementById('btn-ready')!.addEventListener('click', () => {
         if (me) this.cb.onSelectRole(me.role, !me.ready);
@@ -432,25 +441,79 @@ export class GameUI {
   }
 
   // ==========================================================================
-  // PROLOGUE & 3 ENDINGS
+  // CUTSCENES & ENDINGS
   // ==========================================================================
-  showPrologue(): void {
+  openCutscene(): void {
+    this.closeCutscene();
     this.hidePause();
-    this.activeScreen = 'cutscene';
+    document.getElementById('hud')?.classList.add('hidden');
     this.markersLayer.innerHTML = '';
-    this.root.innerHTML = `
-      <main class="screen story-screen">
-        <article class="story">
-          <p class="meta">${PROLOGUE.place}<br />${PROLOGUE.time}</p>
-          <p class="d1">${PROLOGUE.lines[0]}</p>
-          <p class="d2">${PROLOGUE.lines[1]}</p>
-          <p class="coords d3"><b>${PROLOGUE.coords}</b>${PROLOGUE.zone}</p>
-          <p class="d4">${PROLOGUE.lines[2]}</p>
-          <button id="btn-prologue-go" class="btn primary">Buka visor</button>
-        </article>
-      </main>
-    `;
-    document.getElementById('btn-prologue-go')!.addEventListener('click', () => this.cb.onPrologueContinue());
+    this.cracksOverlay.classList.add('hidden');
+    const el = document.createElement('div');
+    el.className = 'cinema';
+    el.innerHTML = `
+      <div class="veil"></div>
+      <div class="card"><h2></h2><p></p></div>
+      <div class="lb top"></div>
+      <div class="lb bottom">
+        <div class="line"><b></b><p></p></div>
+        <div class="cine-keys"><span>${key('Spasi')} Lanjut</span><button class="cine-skip">Lewati ${key('Tab')}</button></div>
+      </div>`;
+    el.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('.cine-skip')) this.cb.onCutsceneSkip();
+      else this.cb.onCutsceneAdvance();
+    });
+    this.root.append(el);
+    this.cineEl = el;
+  }
+
+  cutsceneShot(s: { name: string; css: string; card: [string, string?] | null; black: boolean; flash: boolean }): void {
+    const el = this.cineEl;
+    if (!el) return;
+    const name = el.querySelector<HTMLElement>('.line b')!;
+    name.textContent = s.name;
+    name.style.color = s.css;
+    el.querySelector('.line p')!.textContent = '';
+    el.querySelector('.card h2')!.textContent = s.card?.[0] ?? '';
+    el.querySelector('.card p')!.textContent = s.card?.[1] ?? '';
+    el.classList.toggle('carded', Boolean(s.card));
+    el.classList.toggle('black', s.black);
+    const veil = el.querySelector<HTMLElement>('.veil')!;
+    veil.classList.remove('flash');
+    if (s.flash) {
+      void veil.offsetWidth;
+      veil.classList.add('flash');
+    }
+  }
+
+  cutsceneText(text: string): void {
+    const p = this.cineEl?.querySelector('.line p');
+    if (p) p.textContent = text;
+  }
+
+  /** Shown while other players are still watching. */
+  cutsceneWaiting(names: string): void {
+    this.openCutscene();
+    this.cineEl!.classList.add('black', 'waiting');
+    this.cineEl!.querySelector('.card h2')!.textContent = 'Menunggu rekan';
+    this.cineEl!.querySelector('.card p')!.textContent = names;
+    this.cineEl!.classList.add('carded');
+  }
+
+  closeCutscene(): void {
+    this.cineEl?.remove();
+    this.cineEl = null;
+    document.getElementById('hud')?.classList.remove('hidden');
+  }
+
+  /** Big title when a chapter opens. */
+  chapterCard(stage: number): void {
+    const c = CHAPTERS[stage];
+    const el = document.createElement('div');
+    el.className = 'chapter';
+    el.innerHTML = `<p>Bab ${stage}</p><h2>${c.title}</h2><p>${c.subtitle}</p>`;
+    this.root.append(el);
+    window.setTimeout(() => el.remove(), 6500);
   }
 
   showEnding(endingId: 'A' | 'B' | 'C', collectedLogsCount: number): void {
@@ -484,9 +547,9 @@ export class GameUI {
       <main class="screen wipe-screen">
         <section class="wipe">
           <h2>Seluruh kru tumbang</h2>
-          <p>Stage ${stageIndex} sudah tersimpan. Kalian bisa mencoba lagi dari awal stage ini.</p>
+          <p>Bab ${stageIndex} tersimpan di awal misi terakhir. Kalian bisa mencoba lagi dari sana.</p>
           <div class="field-row">
-            ${isHost ? `<button id="btn-retry-stage" class="btn primary">Ulangi stage</button>` : `<span class="meta">Menunggu ketua tim mengulang stage</span>`}
+            ${isHost ? `<button id="btn-retry-stage" class="btn primary">Coba lagi</button>` : `<span class="meta">Menunggu ketua tim</span>`}
             <button id="btn-wipe-menu" class="btn quiet">Keluar ke menu</button>
           </div>
         </section>
@@ -512,7 +575,7 @@ export class GameUI {
         <button class="plate" data-tab="settings"><b>Pengaturan</b></button>
         <button class="plate" data-tab="controls"><b>Kontrol</b></button>
         <button class="plate" data-tab="archive"><b>Arsip</b><small>${save.collectedLogs.length}/10</small></button>
-        ${opts.canRestart ? `<button class="plate" data-act="restart"><b>Ulangi stage ${opts.stage}</b></button>` : ''}
+        ${opts.canRestart ? `<button class="plate" data-act="restart"><b>Ulangi dari titik simpan</b></button>` : ''}
         <button class="plate danger" data-act="quit"><b>Keluar ke menu</b></button>
       </nav>
       <section class="pause-panel"></section>
@@ -583,7 +646,7 @@ export class GameUI {
     this.lastHtml = {};
     this.lastInv = [];
     this.bigMap = false;
-    const stTitle = STAGE_TITLES[stageIndex]?.name ?? `Stage ${stageIndex}`;
+    const stTitle = CHAPTERS[stageIndex]?.title ?? `Bab ${stageIndex}`;
     this.merapiDeg = (MOODS[STAGE_MOOD[stageIndex] ?? 'senja'].merapiAzimuth * 180) / Math.PI;
     this.merapiVisible = !MOODS[STAGE_MOOD[stageIndex] ?? 'senja'].indoor;
 
@@ -596,7 +659,7 @@ export class GameUI {
         <div class="hud-right">
           <section class="hud-mission panel">
             <header><span class="stage-no">${stageIndex}</span><b>${stTitle}</b>${roomCode === 'SOLO' ? '' : `<small>${escapeHtml(roomCode)}</small>`}</header>
-            <p id="hud-obj" class="obj"></p>
+            <p class="obj"><span id="hud-obj"></span><em id="hud-prog"></em></p>
             <p id="hud-sub" class="obj-sub"></p>
           </section>
           <div id="hud-team" class="hud-team"></div>
@@ -666,6 +729,7 @@ export class GameUI {
       bigmap: el('hud-bigmap'),
       obj: el('hud-obj'),
       sub: el('hud-sub'),
+      prog: el('hud-prog'),
       compass: el('hud-compass'),
       alert: el('hud-alert'),
       toasts: el('hud-toasts'),
@@ -738,7 +802,7 @@ export class GameUI {
       .map((m) => {
         const cls = m.isMimic ? 'mimic' : m.isSystem ? 'system' : '';
         const age = ((performance.now() - m.at) / 1000).toFixed(1);
-        return `<p class="${cls}" style="animation-delay:-${age}s"><b>${escapeHtml(m.sender)}</b> ${escapeHtml(m.text)}</p>`;
+        return `<p class="${cls}" style="animation-delay:-${age}s"><b${WHO[m.sender] && !m.isMimic ? ` style="--who:${WHO[m.sender]}"` : ''}>${escapeHtml(m.sender)}</b> ${escapeHtml(m.text)}</p>`;
       })
       .join('');
   }
@@ -757,6 +821,7 @@ export class GameUI {
 
     this.setHtml('obj', escapeHtml(snapshot.objectiveText.replace(/\s*>>\s*$/, '')));
     this.setHtml('sub', escapeHtml(snapshot.subObjectiveText));
+    this.setHtml('prog', escapeHtml(snapshot.progressText));
     this.setHtml('alert', escapeHtml(snapshot.alertBanner));
     e.alert.classList.toggle('hidden', !snapshot.alertBanner);
     this.drawCompass(e.compass as HTMLCanvasElement, (-me.yaw * 180) / Math.PI);
@@ -845,11 +910,6 @@ export class GameUI {
     });
 
     this.updateHotbar(h);
-
-    // Live redraw CCTV radar if open
-    if (this.activeModal?.kind === 'cctv' && this.cctvCanvas) {
-      this.drawCCTVRadar(this.cctvCanvas, snapshot);
-    }
   }
 
   private updateHotbar(h: HudState): void {
@@ -892,11 +952,11 @@ export class GameUI {
     );
   }
 
-  loadMap(stage: number, physics: PhysicsWorld): void {
-    this.map.load(stage, physics);
+  loadMap(stage: number, physics: PhysicsWorld, info: MapInfo): void {
+    this.map.load(stage, physics, info);
     const c = document.getElementById('hud-bigmap-c') as HTMLCanvasElement;
-    c.width = Math.round((physics.boundsHalfX + 1.2) * 2 * 8);
-    c.height = Math.round((physics.boundsHalfZ + 1.2) * 2 * 8);
+    c.width = Math.round((physics.boundsHalfX + 1.2) * 2 * 5);
+    c.height = Math.round((physics.boundsHalfZ + 1.2) * 2 * 5);
   }
 
   setBigMap(open: boolean): void {
@@ -971,11 +1031,14 @@ export class GameUI {
       me: PlayerNetState;
       snapshot: WorldSnapshot;
       collectedLogs: number[];
+      puzzle?: { id: PuzzleId; level: number };
+      known?: string;
     }
   ): void {
     if (this.activeScreen !== 'hud' || !this.hudEls.modalSlot) return;
     this.activeModal = { kind, targetId: opts.targetId, logId: opts.logId };
-    this.cctvCanvas = null;
+    this.dropPuzzle?.();
+    this.dropPuzzle = null;
 
     const sheet = (title: string, sub: string, body: string, cls = '') => `
       <div class="modal">
@@ -993,72 +1056,19 @@ export class GameUI {
       this.hudEls.modalSlot.innerHTML = sheet(entry.title, entry.authorDate, `<p>${entry.content}</p>`, 'paper');
     } else if (kind === 'archive') {
       this.hudEls.modalSlot.innerHTML = sheet('Arsip UGM', `${opts.collectedLogs.length} dari 10 dokumen ditemukan`, this.archiveList(opts.collectedLogs));
-    } else if (kind === 'reagent') {
-      const isArchivist = opts.me.role === 'archivist';
-      this.hudEls.modalSlot.innerHTML = sheet(
-        'Meja sintesis bio-coolant',
-        'Urutan tiga reagen tertulis di papan tulis dekat rumah kaca',
-        `${isArchivist ? `<p class="notice">Holo-Decoder membaca urutannya: Sian, Sulfur, Ungu.</p>` : ''}
-        <ol id="reagent-seq" class="slots"><li></li><li></li><li></li></ol>
-        <div class="reagents">
-          ${Object.entries(REAGENT_LABEL).map(([id, label]) => `<button class="reagent ${id.toLowerCase()}" data-rg="${id}"><i></i>${label}</button>`).join('')}
-        </div>
-        <div class="field-row end">
-          <button id="rg-reset" class="btn quiet">Kosongkan</button>
-          <button id="rg-submit" class="btn primary">Sintesis</button>
-        </div>`,
-        'narrow'
-      );
-      const picked: string[] = [];
-      const slots = document.querySelectorAll<HTMLElement>('#reagent-seq li');
-      const redraw = () =>
-        slots.forEach((li, i) => {
-          li.className = picked[i] ? picked[i].toLowerCase() : '';
-          li.textContent = picked[i] ? REAGENT_LABEL[picked[i]] : '';
-        });
-      this.hudEls.modalSlot.querySelectorAll('[data-rg]').forEach((b) => {
-        b.addEventListener('click', () => {
-          if (picked.length < 3) {
-            picked.push((b as HTMLElement).dataset.rg!);
-            redraw();
-          }
-        });
-      });
-      document.getElementById('rg-reset')!.addEventListener('click', () => {
-        picked.length = 0;
-        redraw();
-      });
-      document.getElementById('rg-submit')!.addEventListener('click', () => {
-        this.cb.onModalSubmit(opts.targetId!, picked.join('-'));
-        this.closeModal();
-      });
-    } else if (kind === 'cctv') {
-      // The host keeps flags fresh through snapshots; read the latest one, not the one from opening time.
-      const f = this.latestFlags ?? opts.snapshot.flags;
-      const door = (id: string, name: string, side: string) => {
-        const open = Boolean(f[`door${id}_open`]);
-        return `<button class="door ${open ? 'open' : ''}" data-door="TOGGLE_${id}" aria-pressed="${open}"><b>${name}</b><span>${side}</span><em>${open ? 'Terbuka' : 'Terkunci'}</em></button>`;
-      };
-      this.hudEls.modalSlot.innerHTML = sheet(
-        'Ruang kontrol CCTV',
-        '<span class="legend crew">Kru</span><span class="legend threat">Anomali</span>',
-        `<div class="cctv">
-          <canvas id="cctv-radar" width="560" height="480"></canvas>
-          <div class="doors">${door('A', 'Sekat A', 'Sayap Teknik, barat')}${door('B', 'Sekat B', 'Lab Kuantum, timur')}${door('C', 'Sekat C', 'Jalan keluar, utara')}</div>
-        </div>`,
-        'wide'
-      );
-      this.cctvCanvas = document.getElementById('cctv-radar') as HTMLCanvasElement;
-      this.drawCCTVRadar(this.cctvCanvas, opts.snapshot);
-      this.hudEls.modalSlot.querySelectorAll('[data-door]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          this.cb.onModalSubmit(opts.targetId!, (btn as HTMLElement).dataset.door!);
-          setTimeout(() => {
-            if (this.activeModal?.kind === 'cctv') {
-              this.openModal('cctv', opts);
-            }
-          }, 90);
-        });
+    } else if (kind === 'puzzle' && opts.puzzle) {
+      const { id, level } = opts.puzzle;
+      this.hudEls.modalSlot.innerHTML = sheet(PUZZLE_TITLE[id][0], PUZZLE_TITLE[id][1], '<div class="puzzle"></div>', id === 'kode' ? 'slim' : 'narrow');
+      this.dropPuzzle = mountPuzzle(this.hudEls.modalSlot.querySelector('.puzzle')!, id, level, {
+        role: opts.me.role,
+        known: opts.known ?? '____',
+        solve: (value) => {
+          this.cb.onModalSubmit(opts.targetId!, value);
+          this.closeModal();
+        },
+        fail: () => this.cb.onPuzzleSound('fail'),
+        gong: (n) => this.cb.onPuzzleSound('gong', n),
+        tick: () => this.cb.onPuzzleSound('tick')
       });
     } else if (kind === 'ending') {
       const logsCount = opts.collectedLogs.length;
@@ -1105,67 +1115,11 @@ export class GameUI {
 
   closeModal(): void {
     this.activeModal = null;
-    this.cctvCanvas = null;
+    this.dropPuzzle?.();
+    this.dropPuzzle = null;
     if (this.hudEls.modalSlot) {
       this.hudEls.modalSlot.innerHTML = '';
     }
     this.cb.onCloseModal();
-  }
-
-  /** Floor plan of the basement, drawn from the same wall layout the stage uses. */
-  private drawCCTVRadar(canvas: HTMLCanvasElement, snap: WorldSnapshot): void {
-    this.latestFlags = snap.flags;
-    const ctx = canvas.getContext('2d')!;
-    const w = canvas.width;
-    const h = canvas.height;
-    const px = (wx: number) => w / 2 + (wx / 43) * (w / 2 - 14);
-    const py = (wz: number) => h / 2 + (wz / 43) * (h / 2 - 14);
-    const rect = (cx: number, cz: number, sx: number, sz: number) =>
-      ctx.fillRect(px(cx - sx / 2), py(cz - sz / 2), px(cx + sx / 2) - px(cx - sx / 2), py(cz + sz / 2) - py(cz - sz / 2));
-
-    ctx.fillStyle = '#1b1613';
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#2a221d';
-    rect(0, 0, 84, 84);
-
-    ctx.fillStyle = '#8f7c68';
-    for (const [cx, cz, sx, sz] of [[-9, 0, 1.4, 16], [9, 0, 1.4, 16], [0, -8, 18, 1.4], [-25, -8, 18, 1.4], [-18, 14, 1.4, 22], [25, 8, 18, 1.4], [18, -14, 1.4, 22]]) rect(cx, cz, sx, sz);
-
-    ctx.font = "600 17px 'Archivo Variable', sans-serif";
-    ctx.textAlign = 'center';
-    for (const [id, cx, cz, sx] of [['A', -12.6, -8, 7.2], ['B', 12.6, 8, 7.2], ['C', 0, -26, 8.5]] as const) {
-      const open = Boolean(snap.flags[`door${id}_open`]);
-      ctx.fillStyle = open ? 'rgba(155,224,138,0.35)' : '#e8a24a';
-      rect(cx, cz, sx, 1.6);
-      ctx.fillStyle = open ? '#9be08a' : '#ffcf8f';
-      ctx.fillText(id, px(cx), py(cz) - 11);
-    }
-
-    ctx.fillStyle = 'rgba(243,230,212,0.62)';
-    ctx.font = "500 15px 'Archivo Variable', sans-serif";
-    ctx.fillText('Keluar', px(0), py(-37));
-    ctx.fillText('Teknik', px(-30), py(-27));
-    ctx.fillText('Lab Kuantum', px(30), py(-27));
-    ctx.fillText('CCTV', px(0), py(1));
-
-    for (const p of snap.players) {
-      ctx.fillStyle = ROLE_META[p.role].cssColor;
-      ctx.beginPath();
-      ctx.arc(px(p.x), py(p.z), 7, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.005);
-    for (const m of snap.monsters as MonsterNetState[]) {
-      ctx.fillStyle = '#ff5a3c';
-      ctx.beginPath();
-      ctx.arc(px(m.x), py(m.z), 6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = `rgba(255,90,60,${0.7 * (1 - pulse)})`;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(px(m.x), py(m.z), 8 + pulse * 14, 0, Math.PI * 2);
-      ctx.stroke();
-    }
   }
 }

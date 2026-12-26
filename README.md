@@ -14,12 +14,9 @@ Seluruh fitur dari GDD telah diimplementasikan secara penuh tanpa *placeholder* 
 - **10 item** yang bisa diambil, dipegang di tangan, dipakai, dilempar, atau dijatuhkan, dengan hotbar 5 slot. Data dan titik muncul per stage ada di `src/items/ItemDefs.ts`.
 - **Kontrol:** `WASD` jalan, `Spasi` loncat, `Shift` lari, `Ctrl`/`C` mengendap, `1`–`5`/scroll pilih item, klik kiri pakai, `G` jatuhkan, `E` ambil, `Z` lacak target, `M` peta besar, `F` senter, `V`/klik tengah ping, `T` radio, `Tab` arsip, `Esc` jeda dan pengaturan.
 - **4 Entitas Anomali AI:** *Time-Echoes*, *Siren Lembah* (buta cahaya, berburu suara & meniru pesan radio nama temanmu!), *Chrono-Stalker* (*Quantum Observer-Locked*: membeku total saat disorot senter & ditatap, mengejar cepat di kegelapan!), serta *Void Hound* + *Gelombang Badai Waktu Tugu*.
-- **5 Stage Ikonik UGM & Yogyakarta + 3 Cabang Ending:**
-  1. **Stage 1:** *Kawah Lapangan GSP & Balairung UGM*
-  2. **Stage 2:** *Jembatan Gantung Lembah UGM & Rumah Kaca Fakultas Biologi*
-  3. **Stage 3:** *Labirin Bawah Tanah Teknik & FMIPA (Monitor Radar CCTV & Pintu Sekat A/B/C)*
-  4. **Stage 4:** *Bunderan UGM — Jembatan Pergeseran Waktu 2041 — Tugu Pal Putih Jogja*
-  5. **Stage 5:** *Finale Pengepungan Badai Merapi di GSP (Pertahanan 3 Pilon & Pilihan Ending A / B / Kode Rahasia `23450` True Ending C)*
+- **Cerita:** tahun 2345, perang sudah berjalan tujuh tahun. Lima ilmuwan membuat portal untuk mencegahnya, tetapi portalnya rusak dan mereka jatuh ke UGM tahun 2026 yang sudah hancur. Mereka harus memperbaikinya untuk pulang.
+- **5 bab, 56 misi, 30 cutscene di dalam game, 3 akhir cerita.** Dirancang untuk sekitar 3 jam. Progres tersimpan di awal setiap misi dan bisa dilanjutkan dari lobby.
+- **Mengubah cerita:** misi dan dialog ada di `src/story/Chapters.ts`, cutscene di `src/story/Cutscenes.ts`, dokumen dan teks akhir di `src/world/LoreLogsData.ts`. Tata letak dunia ada di `src/world/Worlds.ts`.
 - **10 Dokumen Arsip Koleksi UGM**, penyimpanan checkpoint `localStorage`, dan **Synthesizer Gamelan Pelog Jawa Terdistorsi** via Web Audio API.
 
 ---

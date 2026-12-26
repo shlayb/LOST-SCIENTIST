@@ -1,11 +1,28 @@
 import * as THREE from 'three';
 import type { ItemId } from '../items/ItemDefs';
-import { Builder } from './Builder';
+import { Builder, roughen } from './Builder';
 import { MAT } from './Landmarks';
 import { createGlowMaterial, createSurfaceMaterial } from './SurfaceMaterial';
 
 /** Mission parts the local player is carrying, shown in the left hand. */
-export type CarryId = 'core' | 'coolant' | 'keycard' | 'coil';
+export type CarryId =
+  | 'core'
+  | 'coolant'
+  | 'keycard'
+  | 'coil'
+  | 'jerigen'
+  | 'papan'
+  | 'jamur'
+  | 'pita'
+  | 'dongkrak'
+  | 'batu'
+  | 'kristal'
+  | 'aki'
+  | 'ban'
+  | 'pilon'
+  | 'hitam'
+  | 'bekal'
+  | 'kenangan';
 
 const plain = (color: number, roughness = 0.55, metalness = 0) => createSurfaceMaterial({ color, roughness, metalness, weather: 0 });
 const mesh = (geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0): THREE.Mesh => {
@@ -156,6 +173,8 @@ export function buildTorchModel(): { group: THREE.Group; lens: THREE.MeshBasicMa
   return { group, lens };
 }
 
+const dark2 = () => plain(0x33302c, 0.9);
+
 export function buildCarryModel(id: CarryId): THREE.Group {
   const b = new Builder();
   const steel = plain(0xaab0b4, 0.32, 0.85);
@@ -173,6 +192,65 @@ export function buildCarryModel(id: CarryId): THREE.Group {
     b.rbox(0.09, 0.058, 0.005, 0.004, plain(0xf1ead8, 0.4), 0, 0.05, 0);
     b.box(0.09, 0.014, 0.006, plain(0x2f6f8f), 0, 0.068, 0);
     glows.push(mesh(new THREE.BoxGeometry(0.016, 0.012, 0.007), createGlowMaterial(0xffc266, 2.4), -0.028, 0.045, 0));
+  } else if (id === 'jerigen') {
+    const red = plain(0xb5432c, 0.6);
+    b.rbox(0.2, 0.25, 0.1, 0.02, red, 0, -0.15, 0);
+    b.tube([[-0.06, -0.03, 0], [-0.05, 0.005, 0], [0.05, 0.005, 0], [0.06, -0.03, 0]], 0.012, red, 12);
+    b.cyl(0.018, 0.018, 0.03, MAT.darkMetal(), 0.075, -0.012, 0);
+  } else if (id === 'papan') {
+    for (let i = 0; i < 4; i++) b.box(0.075, 0.5, 0.02, MAT.wood(), -0.02 + (i % 2) * 0.05, 0.1, -0.03 + i * 0.022, { rz: (i - 1.5) * 0.03 });
+    for (const y of [-0.05, 0.22]) b.add(new THREE.TorusGeometry(0.075, 0.006, 6, 18), plain(0x8a6c4a, 0.95), 0.005, y, 0, { rx: Math.PI / 2, s: [1, 0.7, 1] });
+  } else if (id === 'jamur') {
+    const stem = plain(0xc8d4c0, 0.8);
+    for (const [x, h, z] of [[0, 0.13, 0], [0.03, 0.09, 0.01], [-0.028, 0.08, -0.01]]) {
+      b.cyl(0.007, 0.01, h, stem, x, h / 2 - 0.02, z, {}, 8);
+      const cap = mesh(new THREE.SphereGeometry(0.028, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), createGlowMaterial(0x66d9c4, 1.8), x, h - 0.025, z);
+      cap.scale.y = 0.7;
+      glows.push(cap);
+    }
+  } else if (id === 'pita') {
+    b.rbox(0.12, 0.076, 0.016, 0.004, plain(0x2d2c30, 0.5), 0, 0.05, 0);
+    b.box(0.09, 0.034, 0.018, plain(0xe8d9b4, 0.8), 0, 0.058, 0);
+    for (const x of [-0.024, 0.024]) b.cyl(0.009, 0.009, 0.02, steel, x, 0.052, 0, { rx: Math.PI / 2 }, 12);
+  } else if (id === 'dongkrak') {
+    b.box(0.13, 0.025, 0.09, plain(0xb5432c, 0.5, 0.3), 0, -0.1, 0);
+    b.cyl(0.03, 0.036, 0.12, plain(0xb5432c, 0.5, 0.3), 0, -0.03, 0);
+    b.cyl(0.016, 0.016, 0.1, steel, 0, 0.07, 0);
+    b.cyl(0.008, 0.008, 0.26, steel, 0.09, 0.0, 0, { rz: 0.9 });
+  } else if (id === 'batu') {
+    b.add(roughen(new THREE.BoxGeometry(0.13, 0.13, 0.13, 3, 3, 3), 0.03, 5), createSurfaceMaterial({ texture: 'concrete', tile: 0.5, color: 0x77777c, weather: 0 }), 0, 0.05, 0);
+    glows.push(mesh(new THREE.TorusGeometry(0.034, 0.005, 8, 24), createGlowMaterial(0xffb050, 2.6), 0, 0.05, -0.067));
+  } else if (id === 'kristal') {
+    b.lathe([[0, -0.05], [0.045, -0.04], [0.05, 0], [0.034, 0.02], [0, 0.02]], MAT.gold(), 0, 0, 0, {}, 8);
+    const c = mesh(new THREE.OctahedronGeometry(0.052, 0), createGlowMaterial(0xffa53c, 3), 0, 0.1, 0);
+    c.scale.y = 1.9;
+    glows.push(c);
+  } else if (id === 'aki') {
+    b.rbox(0.2, 0.13, 0.11, 0.012, plain(0x26262a, 0.55), 0, -0.07, 0);
+    for (const x of [-0.065, 0.065]) b.cyl(0.013, 0.013, 0.02, x < 0 ? plain(0xc23a26) : steel, x, 0.005, 0.03);
+    b.tube([[-0.07, -0.01, 0], [-0.05, 0.03, 0], [0.05, 0.03, 0], [0.07, -0.01, 0]], 0.009, plain(0x55555a), 12);
+  } else if (id === 'ban') {
+    b.add(new THREE.TorusGeometry(0.13, 0.05, 12, 30), plain(0x1d1c1d, 0.95), 0, 0.06, 0, { ry: 0.5 });
+    b.cyl(0.08, 0.08, 0.05, steel, 0, 0.06, 0, { rx: Math.PI / 2, ry: 0.5 });
+  } else if (id === 'pilon') {
+    b.cyl(0.03, 0.045, 0.34, MAT.darkMetal(), 0, 0.06, 0, {}, 12);
+    for (const y of [-0.03, 0.06, 0.15]) b.add(new THREE.TorusGeometry(0.05, 0.009, 8, 24), steel, 0, y, 0, { rx: Math.PI / 2 });
+    glows.push(mesh(new THREE.OctahedronGeometry(0.035, 0), createGlowMaterial(0x7fd8e6, 2.6), 0, 0.27, 0));
+  } else if (id === 'bekal') {
+    const cloth = plain(0x6d7a4c, 0.95);
+    b.rbox(0.2, 0.24, 0.12, 0.045, cloth, 0, -0.1, 0);
+    b.rbox(0.15, 0.1, 0.05, 0.02, cloth, 0, -0.14, 0.075);
+    b.cyl(0.045, 0.045, 0.2, plain(0xb5673c, 0.95), 0, 0.045, 0, { rz: Math.PI / 2 });
+    b.tube([[-0.05, 0.03, -0.02], [-0.04, 0.09, -0.02], [0.04, 0.09, -0.02], [0.05, 0.03, -0.02]], 0.01, dark2(), 12);
+  } else if (id === 'kenangan') {
+    b.rbox(0.13, 0.17, 0.014, 0.004, MAT.darkWood(), 0, 0.07, 0);
+    b.box(0.1, 0.14, 0.016, plain(0xefe2c4, 0.8), 0, 0.07, 0);
+    b.box(0.08, 0.07, 0.018, plain(0x7f97a0, 0.7), 0, 0.09, 0);
+    for (const x of [-0.02, 0.005, 0.028]) b.sphere(0.009, plain(0x3a2a20), x, 0.085, 0.009, {}, 8);
+  } else if (id === 'hitam') {
+    b.rbox(0.15, 0.09, 0.09, 0.015, plain(0x202126, 0.4, 0.4), 0, 0.04, 0);
+    b.box(0.154, 0.018, 0.094, plain(0xd97a2a), 0, 0.055, 0);
+    glows.push(mesh(new THREE.SphereGeometry(0.007, 10, 8), createGlowMaterial(0xff5038, 4), 0.055, 0.09, 0.02));
   } else {
     const copper = plain(0xc87b4a, 0.28, 0.9);
     b.add(new THREE.TorusGeometry(0.085, 0.016, 10, 32), steel, 0, 0.1, 0);
@@ -184,6 +262,47 @@ export function buildCarryModel(id: CarryId): THREE.Group {
   }
   const g = b.build(false);
   for (const m of glows) g.add(m);
+  return g;
+}
+
+export const CARRY_NAME: Record<CarryId, string> = {
+  core: 'Rangka inti',
+  coolant: 'Bio-coolant',
+  keycard: 'Kartu akses',
+  coil: 'Kumparan',
+  jerigen: 'Jeriken solar',
+  papan: 'Papan jembatan',
+  jamur: 'Jamur bercahaya',
+  pita: 'Pita rekaman',
+  dongkrak: 'Dongkrak',
+  batu: 'Batu penjuru',
+  kristal: 'Kristal vulkanik',
+  aki: 'Aki',
+  ban: 'Ban',
+  pilon: 'Bagian pilon',
+  hitam: 'Kotak hitam',
+  bekal: 'Perbekalan',
+  kenangan: 'Barang kenangan'
+};
+
+/** Too heavy to run with. */
+export const HEAVY: ReadonlySet<CarryId> = new Set<CarryId>(['jerigen', 'papan', 'dongkrak', 'batu', 'aki', 'ban', 'pilon', 'coil', 'core']);
+
+/** Mission part lying in the world. */
+export function buildCarryPickup(id: CarryId): THREE.Group {
+  const g = new THREE.Group();
+  const item = buildCarryModel(id);
+  item.scale.setScalar(2.1);
+  item.position.y = 0.52;
+  item.traverse((o) => ((o as THREE.Mesh).castShadow = true));
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.42, 0.47, 40).rotateX(-Math.PI / 2),
+    createGlowMaterial(0xffb066, 2, { transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false })
+  );
+  ring.position.y = 0.07;
+  g.add(item, ring);
+  g.userData.item = item;
+  g.userData.phase = 0;
   return g;
 }
 

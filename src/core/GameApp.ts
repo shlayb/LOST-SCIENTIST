@@ -33,19 +33,22 @@ import { CinematicRenderer, GraphicsQuality } from '../render/CinematicRenderer'
 import { buildMenuDiorama } from '../render/MenuDiorama';
 import { addItem, canTake, cloneInventory, emptyInventory, Inventory, INVENTORY_SLOTS, ItemId, ITEMS, rollCrateItem, takeFromSlot } from '../items/ItemDefs';
 import { renderArt } from '../render/Icons';
-import { animatePickup, buildItemModel, buildPickup, CarryId } from '../render/ItemModels';
+import { animatePickup, buildItemModel, buildPickup, CarryId, HEAVY } from '../render/ItemModels';
 import { USE_TIMING, ViewModel } from '../render/ViewModel';
 import { MONSTER_NAME, TRACK, TrackTarget, trackTargets } from '../items/Tracking';
 import { TrackFx } from '../render/TrackFx';
 import { buildDeployVisual } from '../render/Deployables';
 import { createGhostMaterial, createGlowMaterial, GhostMaterial } from '../render/SurfaceMaterial';
 import { escapeHtml, GameUI } from '../ui/GameUI';
-import { STAGE_TITLES } from '../world/LoreLogsData';
-import { buildStageWorld } from '../world/StagesBuilder';
+import { CHAPTERS } from '../story/Chapters';
+import { CutscenePlayer } from '../story/CutscenePlayer';
+import { MissionEngine } from '../world/MissionEngine';
+import { buildStageWorld } from '../world/Worlds';
+import { Interp } from './Interp';
 import { BuiltStage, HostStageHelpers, InteractableItem } from '../world/StageTypes';
 import { InputManager } from './InputManager';
 import { PhysicsWorld } from './PhysicsAABB';
-import { SaveData, SaveManager } from './SaveManager';
+import { RunSave, SaveData, SaveManager } from './SaveManager';
 
 const FLASHLIGHT_INTENSITY = 21;
 
@@ -54,6 +57,12 @@ const BEACON_GEO = new THREE.OctahedronGeometry(1, 0);
 const BEACON_OBJECTIVE = createGlowMaterial(0xffc861, 2.4, { depthTest: false, transparent: true, opacity: 0.85 });
 const BEACON_MONSTER = createGlowMaterial(0xff5038, 2.8, { depthTest: false, transparent: true, opacity: 0.85 });
 
+/** Real lights shared by every lamp in the level; the nearest ones win. */
+const LAMP_POOL = 7;
+const INTRO: Record<number, string> = { 1: 'pembuka', 2: 'bab2', 3: 'bab3', 5: 'bab5' };
+const WALK = 3.5;
+const SPRINT = 5.9;
+const CROUCH = 1.7;
 const GRAVITY = 15.5;
 const JUMP_SPEED = 5.5;
 const REWIND_SECONDS = 4;
@@ -88,10 +97,9 @@ export class GameApp {
   private propLights = Array.from({ length: 3 }, () => new THREE.PointLight(0xffffff, 0, 15, 1.4));
 
   // Game Mode & Lobby State
-  private phase: 'menu_bg' | 'prologue' | 'playing' | 'wipe' | 'ending' = 'menu_bg';
+  private phase: 'menu_bg' | 'playing' | 'wipe' | 'ending' = 'menu_bg';
   private lobbyPlayers: LobbyPlayerInfo[] = [];
   private selectedStage = 1;
-  private pendingStageAfterPrologue = 1;
 
   // Active Stage & Entities
   private activeStage: BuiltStage | null = null;
@@ -109,9 +117,17 @@ export class GameApp {
   private hostDeploys: (DeployState & { tick: number })[] = [];
   private hostProjectiles: HostProjectile[] = [];
   private hostDrops: DropState[] = [];
-  /** Inventories as they were when the stage began, restored on retry. */
-  private stageStartInv = new Map<string, Inventory>();
   private uid = 0;
+  private run: RunSave | null = null;
+
+  // Cutscenes. The host queues them; the world holds still until everyone has finished watching.
+  private cinema: CutscenePlayer;
+  private cutQueue: string[] = [];
+  private cutToken = 0;
+  private cutActive = false;
+  private cutDone = new Set<string>();
+  private afterCuts: (() => void) | null = null;
+  private chapterShown = false;
   private hostSnapshotAccum = 0;
   private wipeTriggered = false;
 
@@ -124,6 +140,7 @@ export class GameApp {
     flags: {},
     objectiveText: '',
     subObjectiveText: '',
+    progressText: '',
     alertBanner: '',
     stormTimer: 0,
     portalCharge: 0,
@@ -150,6 +167,18 @@ export class GameApp {
   private coyote = 0;
   private jumpBuffer = 0;
   private moveSpeed = 0;
+  private vel = new THREE.Vector2();
+  private eye = 1.72;
+  private camY = 0;
+  private bobPhase = 0;
+  private bobAmp = 0;
+  private lean = 0;
+  private exhausted = false;
+  private lastHp = 100;
+  private inputClock = 0;
+  private remoteTrack = new Map<string, Interp>();
+  private seenTick = -1;
+  private lampPool = Array.from({ length: LAMP_POOL }, () => new THREE.PointLight(0xffffff, 0, 10, 1.6));
   private viewModel: ViewModel | null = null;
   /** 0 is the torch; 1..n are inventory slots. */
   private selectedSlot = 0;
@@ -183,7 +212,7 @@ export class GameApp {
     this.audio = new ProceduralAudio();
     this.applySettings();
     this.input.onLockLost = () => {
-      if (this.phase === 'playing' && !this.ui.isModalOrChatOpen()) this.openPause();
+      if (this.phase === 'playing' && !this.cutActive && !this.ui.isModalOrChatOpen()) this.openPause();
     };
     // Ctrl is crouch and W is forward: without this, crouch-walking closes the tab.
     window.addEventListener('beforeunload', (e) => {
@@ -201,6 +230,18 @@ export class GameApp {
     this.localSpotTarget = new THREE.Object3D();
     this.visorGlow = new THREE.PointLight(0xffd9b0, 0.5, 3.2);
 
+    window.addEventListener('keydown', (e) => {
+      if (!this.cinema.active) return;
+      if (e.code === 'Space' || e.code === 'Enter') this.cinema.advance();
+      else if (e.code === 'Tab') this.cinema.skipAll();
+      else return;
+      e.preventDefault();
+    });
+    window.addEventListener('mousedown', () => {
+      if (this.cinema.active && this.input.locked) this.cinema.advance();
+    });
+    this.startBackgroundTicker();
+
     this.ui = new GameUI(uiRoot, markersLayer, cracksEl, {
       onNameChange: (name) => {
         this.save = SaveManager.setPlayerName(name);
@@ -215,9 +256,11 @@ export class GameApp {
       onStartSolo: () => this.handleStartSolo(),
       onSelectRole: (role, ready) => this.handleSelectRole(role, ready),
       onHostChangeStage: (st) => this.handleHostChangeStage(st),
-      onHostLaunch: () => this.handleHostLaunch(),
+      onHostLaunch: (resume) => this.handleHostLaunch(resume),
       onLeaveLobby: () => this.returnToMainMenu(),
-      onPrologueContinue: () => this.enterPlayingStage(this.pendingStageAfterPrologue),
+      onCutsceneAdvance: () => this.cinema.advance(),
+      onCutsceneSkip: () => this.cinema.skipAll(),
+      onPuzzleSound: (kind, note) => (kind === 'gong' ? this.audio.playGong(note ?? 0) : kind === 'fail' ? this.audio.playPingBeep(true) : this.audio.playSwap()),
       onModalSubmit: (targetId, value) => {
         this.audio.playPingBeep(false);
         this.peer.sendToHost({
@@ -242,12 +285,13 @@ export class GameApp {
       },
       onRetryStage: () => {
         if (this.isHostAuthority()) {
-          this.hostStartStage(this.selectedStage, false, 'retry');
+          this.hostStartStage(this.selectedStage, 'resume');
         }
       },
       onReturnMainMenu: () => this.returnToMainMenu()
     });
 
+    this.cinema = new CutscenePlayer(this.view, this.ui, this.audio);
     this.bindNetworkHandlers();
     this.enterMenuScene();
     this.input.uiBlocking = true;
@@ -269,7 +313,7 @@ export class GameApp {
   // PAUSE
   // ==========================================================================
   private openPause(): void {
-    if (this.paused || this.phase !== 'playing') return;
+    if (this.paused || this.phase !== 'playing' || this.cutActive) return;
     this.paused = true;
     this.input.releasePointerLock();
     this.input.uiBlocking = true;
@@ -307,8 +351,9 @@ export class GameApp {
 
   private clearScene(): void {
     // Release GPU memory of the previous stage; shared materials and textures stay cached.
-    this.scene.remove(this.localSpot, this.localSpotTarget, this.visorGlow, ...this.propLights);
-    for (const l of this.propLights) l.intensity = 0;
+    this.scene.remove(this.localSpot, this.localSpotTarget, this.visorGlow, ...this.propLights, ...this.lampPool);
+    for (const l of [...this.propLights, ...this.lampPool]) l.intensity = 0;
+    this.remoteTrack.clear();
     this.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (mesh.isMesh || (o as THREE.Points).isPoints) mesh.geometry.dispose();
@@ -320,7 +365,7 @@ export class GameApp {
     this.fxGroup = new THREE.Group();
     this.scanBeaconGroup = new THREE.Group();
     this.scene.add(this.fxGroup, this.scanBeaconGroup);
-    this.scene.add(this.localSpot, this.localSpotTarget, this.visorGlow, ...this.propLights);
+    this.scene.add(this.localSpot, this.localSpotTarget, this.visorGlow, ...this.propLights, ...this.lampPool);
     this.localSpot.target = this.localSpotTarget;
 
     this.remoteAvatars.clear();
@@ -399,9 +444,12 @@ export class GameApp {
     this.syncLobbyUIAndBroadcast();
   }
 
-  private handleHostLaunch(): void {
+  private handleHostLaunch(resume: boolean): void {
     if (!this.isHostAuthority()) return;
-    this.hostStartStage(this.selectedStage, this.selectedStage === 1);
+    const run = resume ? SaveManager.loadRun() : null;
+    this.run = run;
+    if (run) this.hostStartStage(run.stage, 'resume');
+    else this.hostStartStage(this.selectedStage, 'fresh');
   }
 
   private syncLobbyUIAndBroadcast(): void {
@@ -411,8 +459,13 @@ export class GameApp {
       this.isHostAuthority(),
       this.selectedStage,
       this.save.highestStageUnlocked,
-      this.lobbyPlayers
+      this.lobbyPlayers,
+      this.isHostAuthority() ? this.runSummary() : null
     );
+    this.broadcastLobby();
+  }
+
+  private broadcastLobby(): void {
     if (this.peer.mode === 'host') {
       this.peer.broadcastFromHost({
         type: 'LOBBY_STATE',
@@ -425,7 +478,16 @@ export class GameApp {
     }
   }
 
+  private runSummary(): { stage: number; mission: number } | null {
+    const r = SaveManager.loadRun();
+    return r ? { stage: r.stage, mission: Number(r.flags.mi ?? 0) } : null;
+  }
+
   private returnToMainMenu(errMsg = ''): void {
+    this.cinema?.cancel();
+    this.cutQueue = [];
+    this.cutActive = false;
+    this.afterCuts = null;
     this.paused = false;
     this.peer.shutdown();
     this.input.releasePointerLock();
@@ -442,6 +504,7 @@ export class GameApp {
     this.peer.onClientDisconnect = (cid) => {
       this.lobbyPlayers = this.lobbyPlayers.filter((p) => p.id !== cid);
       this.hostPlayers.delete(cid);
+      if (this.cutActive) this.checkCutDone();
       if (this.phase === 'menu_bg') {
         this.syncLobbyUIAndBroadcast();
       } else {
@@ -470,9 +533,14 @@ export class GameApp {
           if (this.phase === 'playing' && this.activeStage) {
             // Hot-join into active expedition!
             const sp = this.activeStage.spawnPoints[this.hostPlayers.size % this.activeStage.spawnPoints.length];
-            this.hostPlayers.set(senderId, this.makePlayer(senderId, cleanName, freeRole, sp, this.starterInventory(freeRole)));
+            const near = Array.from(this.hostPlayers.values())[0];
+            const at: [number, number] = near ? this.physics.freeSpot(near.x + 1.5, near.z + 1.5) : [sp[0], sp[2]];
+            this.hostPlayers.set(senderId, this.makePlayer(senderId, cleanName, freeRole, [at[0], 0, at[1]], this.starterInventory(freeRole)));
+            // The newcomer's connection only resolves once it has seen the lobby
+            this.broadcastLobby();
             this.peer.sendToClient(senderId, {
               type: 'STAGE_TRANSITION',
+              spawn: at,
               stageIndex: this.selectedStage,
               collectedLogs: this.save.collectedLogs
             });
@@ -487,6 +555,7 @@ export class GameApp {
           this.selectedStage = msg.stageIndex;
           for (const lid of msg.collectedLogs) SaveManager.addCollectedLog(lid);
           this.save = SaveManager.load();
+          if (this.phase !== 'menu_bg') return;
           this.ui.showLobby(msg.roomCode, this.peer.localId, false, msg.stageIndex, msg.highestStage, msg.players);
           break;
         }
@@ -503,15 +572,25 @@ export class GameApp {
           break;
         }
 
-        case 'LAUNCH_EXPEDITION': {
-          for (const lid of msg.collectedLogs) SaveManager.addCollectedLog(lid);
-          this.save = SaveManager.load();
-          this.selectedStage = msg.stageIndex;
-          this.pendingStageAfterPrologue = msg.stageIndex;
-          this.phase = 'prologue';
-          this.input.releasePointerLock();
-          this.input.uiBlocking = true;
-          this.ui.showPrologue();
+        case 'CUTSCENE': {
+          this.playCutsceneLocally(msg.id, msg.token);
+          break;
+        }
+
+        case 'CUTSCENE_DONE': {
+          if (!this.isHostAuthority() || msg.token !== this.cutToken) return;
+          this.cutDone.add(senderId);
+          this.checkCutDone();
+          break;
+        }
+
+        case 'CUTSCENE_WAIT': {
+          if (this.cutActive && !this.cinema.active) this.ui.cutsceneWaiting(msg.names);
+          break;
+        }
+
+        case 'CUTSCENE_END': {
+          this.endCutsceneLocally();
           break;
         }
 
@@ -520,7 +599,7 @@ export class GameApp {
           SaveManager.unlockStage(msg.stageIndex);
           this.save = SaveManager.load();
           this.selectedStage = msg.stageIndex;
-          this.enterPlayingStage(msg.stageIndex);
+          this.enterPlayingStage(msg.stageIndex, msg.spawn);
           break;
         }
 
@@ -556,7 +635,7 @@ export class GameApp {
             this.hostTakePickup(actor, item);
             return;
           }
-          if (msg.targetId === 'supply_crate') {
+          if (msg.targetId.startsWith('crate_')) {
             this.hostOpenCrate(item!);
             return;
           }
@@ -681,6 +760,7 @@ export class GameApp {
           this.input.releasePointerLock();
           this.input.uiBlocking = true;
           this.audio.playPuzzleSuccess();
+          SaveManager.saveRun(null);
           this.ui.showEnding(msg.endingId, this.save.collectedLogs.length);
           break;
         }
@@ -728,62 +808,189 @@ export class GameApp {
     };
   }
 
-  /** 'fresh' hands out class loadouts, 'advance' keeps what everyone carries, 'retry' rolls back to the stage start. */
-  private hostStartStage(stageIndex: number, showPrologueFirst: boolean, mode: 'fresh' | 'advance' | 'retry' = 'fresh'): void {
+  /**
+   * 'fresh' hands out class loadouts, 'advance' keeps what everyone carries,
+   * 'resume' goes back to the last mission start (after a wipe, or from a saved run).
+   */
+  private hostStartStage(stageIndex: number, mode: 'fresh' | 'advance' | 'resume' = 'fresh'): void {
+    const run = mode === 'resume' ? (this.run ?? SaveManager.loadRun()) : null;
+    if (run) stageIndex = run.stage;
     this.selectedStage = stageIndex;
     SaveManager.unlockStage(stageIndex);
     this.save = SaveManager.load();
 
-    this.hostFlags = {};
+    this.hostFlags = run ? { ...run.flags, started: -1 } : {};
     this.hostDecoys = [];
     this.hostDeploys = [];
     this.hostProjectiles = [];
     this.hostDrops = [];
+    this.cutQueue = [];
+    this.afterCuts = null;
     this.wipeTriggered = false;
     const carried = new Map(Array.from(this.hostPlayers.values(), (p) => [p.id, p.inv] as const));
     this.hostPlayers.clear();
-
     this.lobbyPlayers.forEach((lp) => {
-      const inv =
-        (mode === 'advance' ? carried.get(lp.id) : mode === 'retry' ? this.stageStartInv.get(lp.id) : undefined) ?? this.starterInventory(lp.role);
-      this.stageStartInv.set(lp.id, cloneInventory(inv));
+      const inv = (mode === 'advance' ? carried.get(lp.id) : run?.inv[lp.role]) ?? this.starterInventory(lp.role);
       this.hostPlayers.set(lp.id, this.makePlayer(lp.id, lp.name, lp.role, [0, 0, 0], cloneInventory(inv)));
     });
 
-    if (showPrologueFirst) {
-      this.pendingStageAfterPrologue = stageIndex;
-      this.phase = 'prologue';
-      this.input.releasePointerLock();
-      this.input.uiBlocking = true;
-      this.ui.showPrologue();
-      this.peer.broadcastFromHost({
-        type: 'LAUNCH_EXPEDITION',
-        stageIndex,
-        collectedLogs: this.save.collectedLogs
-      });
-    } else {
-      this.enterPlayingStage(stageIndex);
-      this.peer.broadcastFromHost({
-        type: 'STAGE_TRANSITION',
-        stageIndex,
-        collectedLogs: this.save.collectedLogs
-      });
-    }
+    const spawn = run?.pos ?? null;
+    this.enterPlayingStage(stageIndex, spawn);
+    this.peer.broadcastFromHost({ type: 'STAGE_TRANSITION', spawn, stageIndex, collectedLogs: this.save.collectedLogs });
+    this.chapterShown = false;
+    if (!run && INTRO[stageIndex]) this.hostCutscene(INTRO[stageIndex]);
+    else if (!this.cutActive) this.showChapterCard();
   }
 
-  private enterPlayingStage(stageIndex: number): void {
+  private showChapterCard(): void {
+    if (this.chapterShown) return;
+    this.chapterShown = true;
+    this.ui.chapterCard(this.selectedStage);
+  }
+
+  /** Written when a mission begins, so nothing more than one mission is ever lost. */
+  private hostCheckpoint(): void {
+    const inv: RunSave['inv'] = {};
+    let pos: [number, number] = [0, 0];
+    for (const p of this.hostPlayers.values()) {
+      inv[p.role] = cloneInventory(p.inv);
+      if (p.id === this.peer.localId) pos = [p.x, p.z];
+    }
+    this.run = { stage: this.selectedStage, flags: { ...this.hostFlags }, inv, pos };
+    SaveManager.saveRun(this.run);
+  }
+
+  // ==========================================================================
+  // CUTSCENES
+  // ==========================================================================
+  private hostCutscene(id: string): void {
+    this.cutQueue.push(id);
+    if (!this.cutActive) this.hostNextCutscene();
+  }
+
+  private hostNextCutscene(): void {
+    const id = this.cutQueue.shift();
+    if (!id) {
+      const then = this.afterCuts;
+      this.afterCuts = null;
+      if (then) then();
+      else this.showChapterCard();
+      return;
+    }
+    this.cutToken++;
+    this.cutDone.clear();
+    this.peer.broadcastFromHost({ type: 'CUTSCENE', id, token: this.cutToken });
+    this.playCutsceneLocally(id, this.cutToken);
+  }
+
+  private playCutsceneLocally(id: string, token: number): void {
+    this.cutActive = true;
+    if (this.paused) {
+      this.paused = false;
+      this.ui.hidePause();
+    }
+    this.ui.closeModal();
+    this.input.uiBlocking = true;
+    this.input.keys.clear();
+    this.pendingUse = null;
+    this.vel.set(0, 0);
+    this.viewModel && (this.viewModel.group.visible = false);
+    for (const r of this.remoteAvatars.values()) r.root.visible = false;
+    for (const m of this.monsterAvatars.values()) m.root.visible = false;
+    this.localSpot.intensity = 0;
+    const stage = this.activeStage;
+    this.cinema.play(
+      id,
+      stage && this.atmosphere
+        ? {
+            scene: this.scene,
+            atmosphere: this.atmosphere,
+            groundY: (x, z) => this.physics.getGroundInfo(x, z).y,
+            focus: (x, z) => this.streamWorld(x, z)
+          }
+        : null,
+      () => {
+        if (this.peer.mode === 'client') {
+          this.ui.cutsceneWaiting('');
+          this.peer.sendToHost({ type: 'CUTSCENE_DONE', token });
+        } else {
+          this.cutDone.add(this.peer.localId);
+          this.checkCutDone();
+        }
+      }
+    );
+  }
+
+  private checkCutDone(): void {
+    const waiting = Array.from(this.hostPlayers.values()).filter((p) => !this.cutDone.has(p.id));
+    if (waiting.length) {
+      const names = waiting.map((p) => p.name).join(', ');
+      if (this.cutDone.has(this.peer.localId)) this.ui.cutsceneWaiting(names);
+      this.peer.broadcastFromHost({ type: 'CUTSCENE_WAIT', names });
+      return;
+    }
+    this.peer.broadcastFromHost({ type: 'CUTSCENE_END', token: this.cutToken });
+    this.endCutsceneLocally();
+    this.hostNextCutscene();
+  }
+
+  private endCutsceneLocally(): void {
+    this.cinema.cancel();
+    this.ui.closeCutscene();
+    this.cutActive = false;
+    this.input.clearJustPressed();
+    this.input.uiBlocking = this.ui.isModalOrChatOpen();
+    this.view.setFov(this.save.fov);
+    if (this.activeStage) this.activeStage.updateVisuals(performance.now() / 1000, 0.016, this.latestSnapshot.flags, this.latestSnapshot.portalCharge);
+    if (this.phase === 'playing' && !this.input.uiBlocking) this.input.requestPointerLock();
+  }
+
+  /** Shows scenery near a point and hands the few real lights to the closest lamps. */
+  private streamWorld(x: number, z: number): void {
+    const kit = this.activeStage?.kit;
+    if (!kit) return;
+    kit.updateCulling(x, z, this.activeStage!.range);
+    const near = kit.lamps
+      .filter((l) => l.intensity > 0)
+      .map((l) => ({ l, d: Math.hypot(l.position.x - x, l.position.z - z) - l.distance * 0.5 }))
+      .sort((a, b) => a.d - b.d);
+    this.lampPool.forEach((p, i) => {
+      const n = near[i];
+      if (!n) {
+        p.intensity = 0;
+        return;
+      }
+      p.position.copy(n.l.position);
+      p.color.copy(n.l.color);
+      p.distance = n.l.distance;
+      // Fade with range so a hand-over between lamps is not noticeable
+      p.intensity = n.l.intensity * THREE.MathUtils.clamp(1.6 - n.d / 45, 0, 1);
+    });
+  }
+
+  private enterPlayingStage(stageIndex: number, spawn: [number, number] | null): void {
     this.clearScene();
     this.atmosphere = new Atmosphere(this.scene, STAGE_MOOD[stageIndex] ?? 'senja', this.view.renderer);
     this.view.setAtmosphere(this.atmosphere);
     this.visorGlow.intensity = 0.5;
 
-    const playerCount = Math.max(1, this.lobbyPlayers.length);
-    this.activeStage = buildStageWorld(stageIndex, this.scene, this.physics, playerCount, this.atmosphere);
+    this.activeStage = buildStageWorld(stageIndex, this.scene, this.physics, this.atmosphere);
+    if (spawn) {
+      this.activeStage.spawnPoints = [0, 1, 2, 3, 4].map((i) => {
+        const [x, z] = this.physics.freeSpot(spawn[0] + Math.cos(i * 1.3) * (i ? 1.4 : 0), spawn[1] + Math.sin(i * 1.3) * (i ? 1.4 : 0));
+        return [x, this.physics.getGroundInfo(x, z).y, z] as [number, number, number];
+      });
+    }
 
     // Position players at stage spawn points
     const myIndex = Math.max(0, this.lobbyPlayers.findIndex((p) => p.id === this.peer.localId));
     const sp = this.activeStage.spawnPoints[myIndex % this.activeStage.spawnPoints.length];
     this.localPos.set(sp[0], sp[1], sp[2]);
+    this.camY = sp[1];
+    this.vel.set(0, 0);
+    this.exhausted = false;
+    this.lastHp = 100;
+    this.seenTick = -1;
     this.input.yaw = 0;
     this.input.pitch = 0;
     this.localFlashlight = true;
@@ -803,7 +1010,7 @@ export class GameApp {
     this.scene.add(this.viewModel.group);
 
     if (this.isHostAuthority()) {
-      this.hostMonsters = this.activeStage.initialMonsters.map((m) => createHostMonster(m.id, m.type, m.waypoints));
+      this.hostMonsters = [];
       let idx = 0;
       for (const hp of this.hostPlayers.values()) {
         const pSp = this.activeStage.spawnPoints[idx % this.activeStage.spawnPoints.length];
@@ -829,18 +1036,23 @@ export class GameApp {
     this.trackCache = [];
     this.mapOpen = false;
     this.ui.mountInGameHUD(stageIndex, this.peer.roomCode);
-    this.ui.loadMap(stageIndex, this.physics);
+    this.ui.loadMap(stageIndex, this.physics, this.activeStage.map);
 
-    const stMeta = STAGE_TITLES[stageIndex];
-    if (stMeta) {
-      this.ui.pushRadioMessage('VISOR 2345', stMeta.introRadio, false, true);
-    }
+    this.latestSnapshot = { ...this.latestSnapshot, flags: { ...this.hostFlags }, monsters: [], decoys: [], deploys: [], projectiles: [], drops: [] };
     this.input.requestPointerLock();
   }
 
   // ==========================================================================
   // GADGETS & HOST STAGE HELPERS
   // ==========================================================================
+  private whenCutsDone(fn: () => void): void {
+    this.afterCuts = fn;
+    if (!this.cutActive && !this.cutQueue.length) {
+      this.afterCuts = null;
+      fn();
+    }
+  }
+
   private makeHostHelpers(): HostStageHelpers {
     return {
       playerCount: Math.max(1, this.hostPlayers.size),
@@ -850,12 +1062,25 @@ export class GameApp {
         this.save = SaveManager.addCollectedLog(logId);
       },
       advanceToStage: (nextStage) => {
-        this.audio.playPuzzleSuccess();
-        this.hostStartStage(nextStage, false, 'advance');
+        this.whenCutsDone(() => this.hostStartStage(nextStage, 'advance'));
+      },
+      cutscene: (id) => this.hostCutscene(id),
+      checkpoint: () => this.hostCheckpoint(),
+      spawnMonster: (kind, x, z, wave) => {
+        const wander = Array.from({ length: 4 }, () => this.physics.freeSpot(x + (Math.random() - 0.5) * 22, z + (Math.random() - 0.5) * 22));
+        this.hostMonsters.push(createHostMonster(`${wave ? 'w' : 'm'}${this.uid++}`, kind, [[x, z], ...wander]));
+      },
+      clearWave: () => {
+        this.hostMonsters = this.hostMonsters.filter((m) => !m.id.startsWith('w'));
       },
       triggerEnding: (endingId) => {
-        this.peer.broadcastFromHost({ type: 'TRIGGER_ENDING', endingId });
-        this.peer.sendToHost({ type: 'TRIGGER_ENDING', endingId });
+        if (this.afterCuts) return;
+        this.hostCutscene('akhir');
+        this.hostCutscene(`akhir_${endingId}`);
+        this.whenCutsDone(() => {
+          this.peer.broadcastFromHost({ type: 'TRIGGER_ENDING', endingId });
+          this.peer.sendToHost({ type: 'TRIGGER_ENDING', endingId });
+        });
       },
       damagePlayer: (playerId, hpLoss, batLoss, stabLoss) => {
         const p = this.hostPlayers.get(playerId);
@@ -873,10 +1098,6 @@ export class GameApp {
           p.downedTimer = 45;
           p.reviveProgress = 0;
           this.hostBroadcastRadio('DARURAT', `${p.name} TUMBANG! Dekati & tahan [E] untuk Revive!`, true);
-        }
-        if (playerId === this.peer.localId) {
-          this.damageFlash = 0.85;
-          this.audio.playDamageHit();
         }
       },
       giveBattery: (playerId, amount) => {
@@ -1086,15 +1307,15 @@ export class GameApp {
   }
 
   private hostOpenCrate(crate: InteractableItem): void {
-    if (this.hostFlags.supply_crate) return;
-    this.hostFlags.supply_crate = true;
+    if (this.hostFlags[crate.id]) return;
+    this.hostFlags[crate.id] = true;
     this.emitFxAll('puzzle_ok', [crate.x, 1, crate.z]);
-    const n = 3 + Math.min(3, this.hostPlayers.size);
+    const n = 2 + Math.min(4, this.hostPlayers.size);
     for (let i = 0; i < n; i++) {
       const a = (i / n) * Math.PI * 2 + 0.4;
-      const at = this.physics.resolveMove(crate.x, crate.z + 1.2, crate.x + Math.cos(a) * 1.7, crate.z + 1.2 + Math.sin(a) * 1.1, 0, 0.3);
+      const at = this.physics.resolveMove(crate.x, crate.z + 1.2, crate.x + Math.cos(a) * 1.7, crate.z + 1.2 + Math.sin(a) * 1.1, crate.y - 0.5, 0.3);
       const id = rollCrateItem();
-      this.hostSpawnDrop(id, 1, at.x, at.z, 0.2);
+      this.hostSpawnDrop(id, 1, at.x, at.z, crate.y);
     }
   }
 
@@ -1376,7 +1597,7 @@ export class GameApp {
       } else if (i.logId) {
         if (!snap.flags[`log_${i.logId}_read`]) consider(i.x, i.y, i.z, 'Dokumen', 'item');
       } else if (i.getPrompt(snap.flags, me)) {
-        consider(i.x, i.y, i.z, i.id === 'supply_crate' ? 'Peti darurat' : 'Kerjakan ini', i.id === 'supply_crate' ? 'item' : 'mission');
+        consider(i.x, i.y, i.z, i.id.startsWith('crate_') ? 'Peti darurat' : 'Kerjakan ini', i.id.startsWith('crate_') ? 'item' : 'mission');
       }
     }
     for (const d of snap.drops) consider(d.x, d.y + 0.5, d.z, ITEMS[d.item].name, 'item');
@@ -1427,13 +1648,19 @@ export class GameApp {
 
     atmosUniforms.uTime.value = timeSec % 3600;
 
-    if (this.phase === 'menu_bg' || this.phase === 'prologue' || this.phase === 'ending') {
+    if (this.cinema.active) {
+      this.cinema.update(dt, timeSec);
+      return;
+    }
+
+    if (this.phase === 'menu_bg' || this.phase === 'ending') {
       const cam = this.view.camera;
       cam.rotation.order = 'XYZ';
       if (this.phase === 'ending' && this.activeStage) {
         const a = timeSec * 0.05;
-        cam.position.set(Math.sin(a) * 21, 5.5, 4 + Math.cos(a) * 21);
-        cam.lookAt(0, 7, 4);
+        cam.position.set(Math.sin(a) * 21, 5.5, 22 + Math.cos(a) * 21);
+        cam.lookAt(0, 7, 22);
+        this.streamWorld(cam.position.x, cam.position.z);
       } else {
         // Held shot with a slow handheld drift
         cam.position.set(-1.4 + Math.sin(timeSec * 0.11) * 0.5, 1.75 + Math.sin(timeSec * 0.17) * 0.08, 27);
@@ -1449,7 +1676,7 @@ export class GameApp {
     if (this.paused && this.input.consumePress('Escape') && this.ui.pauseAge() > 250) this.closePause();
 
     // Solo really stops; with a crew the world goes on without you
-    const frozen = this.paused && this.peer.mode === 'solo';
+    const frozen = this.cutActive || (this.paused && this.peer.mode === 'solo');
     if (this.phase === 'playing' && !frozen) {
       this.updateLocalPlayerControls(dt, timeSec);
       if (this.isHostAuthority()) {
@@ -1459,12 +1686,33 @@ export class GameApp {
     }
 
     const me = this.getMySnapshotPlayer();
+    if (me) {
+      if (me.hp < this.lastHp - 0.5) {
+        this.damageFlash = Math.min(1, 0.45 + (this.lastHp - me.hp) / 40);
+        this.audio.playDamageHit();
+      }
+      this.lastHp = me.hp;
+    }
     const instability = me ? Math.max(0, (62 - me.stability) / 62) : 0;
     this.damageFlash = Math.max(0, this.damageFlash - dt * 1.8);
     this.scanPulse = Math.max(0, this.scanPulse - dt * 1.3);
 
+    if (!this.cutActive) this.streamWorld(this.localPos.x, this.localPos.z);
     this.atmosphere?.follow(this.localPos);
     this.view.render(this.scene, timeSec, instability, this.damageFlash, this.scanPulse);
+  }
+
+  /** Browsers stop drawing hidden tabs. If the host switches away, the crew's world still has to run. */
+  private startBackgroundTicker(): void {
+    const src = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 50)'], { type: 'text/javascript' }));
+    const worker = new Worker(src);
+    let last = performance.now();
+    worker.onmessage = () => {
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      if (document.hidden && this.peer.mode === 'host' && this.phase === 'playing' && !this.cutActive) this.updateHostSimulation(dt, now / 1000);
+    };
   }
 
   private updateLocalPlayerControls(dt: number, timeSec: number): void {
@@ -1533,43 +1781,49 @@ export class GameApp {
     if (this.input.isDown('KeyA')) strafe -= 1;
 
     const crouching = !me.downed && (this.input.isDown('ControlLeft') || this.input.isDown('KeyC'));
-    const wantsSprint = !me.downed && !crouching && (this.input.isDown('ShiftLeft') || this.input.isDown('ShiftRight')) && (fwd !== 0 || strafe !== 0);
-    const sprinting = wantsSprint && this.localStamina > 2;
+    const carry = this.carriedPart(me);
+    const burdened = carry !== null && HEAVY.has(carry);
+    const wantsSprint = !me.downed && !crouching && !burdened && fwd >= 0 && (this.input.isDown('ShiftLeft') || this.input.isDown('ShiftRight')) && (fwd !== 0 || strafe !== 0);
+    // Once winded, catch your breath before running again; otherwise sprint flickers on and off
+    if (this.localStamina <= 0.5) this.exhausted = true;
+    else if (this.localStamina > 28) this.exhausted = false;
+    const sprinting = wantsSprint && !this.exhausted;
 
     if (sprinting && me.haste <= 0) {
-      this.localStamina = Math.max(0, this.localStamina - 24 * dt);
+      this.localStamina = Math.max(0, this.localStamina - 11 * dt);
     } else {
-      this.localStamina = Math.min(this.localMaxStamina, this.localStamina + 17 * dt);
+      this.localStamina = Math.min(this.localMaxStamina, this.localStamina + (this.exhausted ? 12 : 18) * dt);
     }
 
-    const speed = (me.downed ? 0.55 : sprinting ? 5.65 : crouching ? 1.65 : 3.35) * (me.haste > 0 && !me.downed ? 1.18 : 1);
+    const top = (me.downed ? 0.55 : sprinting ? SPRINT : crouching ? CROUCH : WALK * (fwd < 0 ? 0.82 : 1)) * (me.haste > 0 && !me.downed ? 1.18 : 1) * (burdened ? 0.88 : 1);
     let noiseRadius = 0;
-    let movedDist = 0;
 
-    if (fwd !== 0 || strafe !== 0) {
-      const len = Math.hypot(fwd, strafe);
-      const nf = fwd / len;
-      const ns = strafe / len;
-      const sinY = Math.sin(this.input.yaw);
-      const cosY = Math.cos(this.input.yaw);
-
-      const moveX = (-sinY * nf + cosY * ns) * speed * dt;
-      const moveZ = (-cosY * nf - sinY * ns) * speed * dt;
-
-      const resolved = this.physics.resolveMove(
-        this.localPos.x,
-        this.localPos.z,
-        this.localPos.x + moveX,
-        this.localPos.z + moveZ,
-        this.localPos.y,
-        0.38
-      );
-      movedDist = Math.hypot(resolved.x - this.localPos.x, resolved.z - this.localPos.z);
-      this.localPos.x = resolved.x;
-      this.localPos.z = resolved.z;
-
-      noiseRadius = sprinting ? 15.5 : crouching ? 1.5 : 6.2;
+    // Accelerate toward the wanted velocity; quick on the ground, loose in the air
+    const len = Math.hypot(fwd, strafe) || 1;
+    const sinY = Math.sin(this.input.yaw);
+    const cosY = Math.cos(this.input.yaw);
+    const moving = fwd !== 0 || strafe !== 0;
+    const wantX = moving ? ((-sinY * fwd + cosY * strafe) / len) * top : 0;
+    const wantZ = moving ? ((-cosY * fwd - sinY * strafe) / len) * top : 0;
+    const rate = this.grounded ? (moving ? 13 : 16) : 2.4;
+    const blend = 1 - Math.exp(-rate * dt);
+    if (moving || this.grounded) {
+      this.vel.x += (wantX - this.vel.x) * blend;
+      this.vel.y += (wantZ - this.vel.y) * blend;
     }
+    if (!moving && this.vel.lengthSq() < 0.01) this.vel.set(0, 0);
+    const resolved = this.physics.resolveMove(this.localPos.x, this.localPos.z, this.localPos.x + this.vel.x * dt, this.localPos.z + this.vel.y * dt, this.localPos.y, 0.36);
+    const stepX = resolved.x - this.localPos.x;
+    const stepZ = resolved.z - this.localPos.z;
+    const movedDist = Math.hypot(stepX, stepZ);
+    // Walls take the speed that points into them
+    if (dt > 0.001) {
+      this.vel.x += (stepX / dt - this.vel.x) * Math.min(1, dt * 20);
+      this.vel.y += (stepZ / dt - this.vel.y) * Math.min(1, dt * 20);
+    }
+    this.localPos.x = resolved.x;
+    this.localPos.z = resolved.z;
+    if (moving) noiseRadius = sprinting ? 15.5 : crouching ? 1.5 : 6.2;
 
     // Gravity & jump. Jumping just after leaving a ledge or just before landing still counts.
     const ground = this.physics.getGroundInfo(this.localPos.x, this.localPos.z, this.localPos.y);
@@ -1594,7 +1848,7 @@ export class GameApp {
         this.grounded = false;
         this.velY = 0;
       } else {
-        this.localPos.y += (ground.y - this.localPos.y) * Math.min(1, dt * 14);
+        this.localPos.y = ground.y;
       }
     }
     if (!this.grounded) {
@@ -1616,25 +1870,32 @@ export class GameApp {
     this.history.push({ t: timeSec, x: this.localPos.x, y: this.localPos.y, z: this.localPos.z, hp: me.hp });
     while (this.history.length > 1 && timeSec - this.history[1].t > REWIND_SECONDS) this.history.shift();
 
-    // Footstep Audio & Camera Head-Bob
-    let bobY = 0;
-    if (movedDist > 0.002 && !me.downed && this.grounded) {
-      this.stepAccum += movedDist;
-      bobY = Math.sin(this.stepAccum * 3.4) * (sprinting ? 0.065 : 0.035);
-      const stride = sprinting ? 2.1 : 1.75;
-      if (this.stepAccum >= stride) {
-        this.stepAccum = 0;
-        this.audio.playFootstep(ground.surface, sprinting);
-      }
+    // Footsteps and head-bob share one phase, so sound and motion always line up
+    const walking = this.grounded && !me.downed && movedDist > 0.001;
+    this.bobAmp += ((walking ? Math.min(1, this.moveSpeed / SPRINT) : 0) - this.bobAmp) * Math.min(1, dt * 9);
+    if (walking) {
+      const before = Math.floor(this.bobPhase / Math.PI);
+      this.bobPhase += movedDist * (sprinting ? 1.5 : crouching ? 2.3 : 1.85);
+      if (Math.floor(this.bobPhase / Math.PI) !== before) this.audio.playFootstep(ground.surface, sprinting);
     }
+    const bobY = -Math.abs(Math.sin(this.bobPhase)) * 0.055 * this.bobAmp;
+    const bobX = Math.cos(this.bobPhase) * 0.028 * this.bobAmp;
 
-    // Position Camera & Local Helmet Flashlight
+    // Eye height eases between stances, and steps are climbed smoothly
     const eyeH = me.downed ? 0.62 : crouching ? 1.08 : 1.72;
-    this.view.camera.position.set(this.localPos.x, this.localPos.y + eyeH + bobY, this.localPos.z);
-    this.view.camera.rotation.order = 'YXZ';
-    this.view.camera.rotation.y = this.input.yaw;
-    this.view.camera.rotation.x = this.input.pitch;
-    this.view.camera.rotation.z = me.downed ? 0.25 : 0;
+    this.eye += (eyeH - this.eye) * Math.min(1, dt * 11);
+    if (this.grounded) this.camY += (this.localPos.y - this.camY) * Math.min(1, dt * 15);
+    else this.camY = this.localPos.y;
+    const side0 = moving ? strafe : 0;
+    this.lean += (side0 * -0.012 - this.lean) * Math.min(1, dt * 7);
+    const cam = this.view.camera;
+    cam.position.set(this.localPos.x + cosY * bobX, this.camY + this.eye + bobY, this.localPos.z - sinY * bobX);
+    cam.rotation.order = 'YXZ';
+    cam.rotation.y = this.input.yaw;
+    cam.rotation.x = this.input.pitch;
+    cam.rotation.z = me.downed ? 0.25 : this.lean;
+    const fov = this.save.fov + (sprinting && this.moveSpeed > 4.5 ? 5 : 0);
+    if (Math.abs(cam.fov - fov) > 0.05) this.view.setFov(cam.fov + (fov - cam.fov) * Math.min(1, dt * 7));
 
     if (me.battery <= 0.1) this.localFlashlight = false;
     const beamOn = this.localFlashlight && me.battery > 0.1 && !me.downed;
@@ -1663,8 +1924,11 @@ export class GameApp {
     // Check Interaction / Teammate Revive Target
     const { promptText, holdPct } = this.handleLocalInteraction(dt, me, lookDir);
 
-    // Send 20Hz input update to Host (or directly apply if Host)
-    this.peer.sendToHost({
+    // Clients report 30 times a second; the host applies its own input at once
+    this.inputClock += dt;
+    if (this.peer.mode !== 'client' || this.inputClock >= 1 / 30) {
+      this.inputClock = 0;
+      this.peer.sendToHost({
       type: 'CLIENT_INPUT',
       x: this.localPos.x,
       y: this.localPos.y,
@@ -1677,6 +1941,7 @@ export class GameApp {
       noiseRadius: this.holdProgress > 0 ? Math.max(noiseRadius, 9) : noiseRadius,
       held: this.heldItem(me)
     });
+    }
 
     // New items announce themselves
     const count = me.inv.reduce((n, st) => n + (st ? (st.id === 'crowbar' ? 1 : st.n) : 0), 0);
@@ -1706,12 +1971,7 @@ export class GameApp {
 
   private carriedPart(me: PlayerNetState): CarryId | null {
     const f = this.latestSnapshot.flags;
-    if (f.carrier !== me.id) return null;
-    if (f.coreTaken && !f.coreInstalled) return 'core';
-    if (f.coolantReady) return 'coolant';
-    if (f.coilTaken) return 'coil';
-    if (f.hasKeycard) return 'keycard';
-    return null;
+    return f.carrier === me.id && f.carry ? (f.carry as CarryId) : null;
   }
 
   private selectSlot(slot: number): void {
@@ -1940,6 +2200,8 @@ export class GameApp {
         this.input.releasePointerLock();
         this.ui.openModal(bestItem.modalType, {
           targetId: bestItem.id,
+          puzzle: bestItem.puzzle,
+          known: MissionEngine.knownCode(CHAPTERS[this.selectedStage], this.latestSnapshot.flags),
           me,
           snapshot: this.latestSnapshot,
           collectedLogs: this.save.collectedLogs
@@ -1987,7 +2249,7 @@ export class GameApp {
         continue;
       }
       if (p.flashlightOn) {
-        p.battery = Math.max(0, p.battery - 0.72 * dt);
+        p.battery = Math.max(0, p.battery - 0.13 * dt);
         if (p.battery <= 0) p.flashlightOn = false;
       }
 
@@ -2065,6 +2327,7 @@ export class GameApp {
         flags: { ...this.hostFlags },
         objectiveText: stStatus.objective,
         subObjectiveText: stStatus.subObjective,
+        progressText: stStatus.progress,
         alertBanner: stStatus.alertBanner,
         stormTimer: stStatus.stormTimer,
         portalCharge: stStatus.portalCharge,
@@ -2082,11 +2345,32 @@ export class GameApp {
   // ==========================================================================
   // 3D SCENE SYNCHRONIZATION & INTERPOLATION (REMOTE AVATARS, MONSTERS, FX)
   // ==========================================================================
+  private trackOf(id: string): Interp {
+    let t = this.remoteTrack.get(id);
+    if (!t) {
+      t = new Interp();
+      this.remoteTrack.set(id, t);
+    }
+    return t;
+  }
+
   private sync3DWorldFromSnapshot(dt: number, timeSec: number): void {
     if (!this.activeStage) return;
     const snap = this.latestSnapshot;
 
     this.activeStage.updateVisuals(timeSec, dt, snap.flags, snap.portalCharge);
+
+    // Feed every fresh snapshot into the smoothing buffers
+    const now = performance.now();
+    if (snap.tick !== this.seenTick) {
+      this.seenTick = snap.tick;
+      for (const p of snap.players) if (p.id !== this.peer.localId) this.trackOf(p.id).push(now, p.x, p.y, p.z, p.yaw, p.pitch);
+      for (const m of snap.monsters) this.trackOf(m.id).push(now, m.x, m.y, m.z, m.yaw);
+      if (this.remoteTrack.size > 60) {
+        const live = new Set([...snap.players.map((p) => p.id), ...snap.monsters.map((m) => m.id)]);
+        for (const id of this.remoteTrack.keys()) if (!live.has(id)) this.remoteTrack.delete(id);
+      }
+    }
 
     // 1. Remote Teammate Avatars
     const seenPlayers = new Set<string>();
@@ -2102,19 +2386,19 @@ export class GameApp {
         this.remoteAvatars.set(p.id, rig);
       }
 
-      const prevX = rig.root.position.x;
-      const prevZ = rig.root.position.z;
-      rig.root.position.lerp(new THREE.Vector3(p.x, p.y, p.z), Math.min(1, dt * 13));
-      const moving = Math.hypot(rig.root.position.x - prevX, rig.root.position.z - prevZ) > 0.012;
-
+      rig.root.visible = true;
+      const track = this.trackOf(p.id);
+      const at = track.at(now);
+      if (at) rig.root.position.set(at.x, at.y, at.z);
+      const moving = track.speed > 0.4;
       updateScientistAvatarPose(
         rig,
         dt,
         moving,
         p.crouching,
         p.downed,
-        p.yaw,
-        p.pitch,
+        at?.yaw ?? p.yaw,
+        at?.pitch ?? p.pitch,
         p.flashlightOn,
         (p.battery / p.maxBattery) * 100
       );
@@ -2139,8 +2423,12 @@ export class GameApp {
         this.scene.add(mRig.root);
         this.monsterAvatars.set(m.id, mRig);
       }
-      mRig.root.position.lerp(new THREE.Vector3(m.x, m.y, m.z), Math.min(1, dt * 15));
-      mRig.root.rotation.y = m.yaw;
+      mRig.root.visible = true;
+      const at = this.trackOf(m.id).at(now);
+      if (at) mRig.root.position.set(at.x, at.y, at.z);
+      // Turn at a natural rate rather than snapping
+      const want = at?.yaw ?? m.yaw;
+      mRig.root.rotation.y += Math.atan2(Math.sin(want - mRig.root.rotation.y), Math.cos(want - mRig.root.rotation.y)) * Math.min(1, dt * 9);
       updateMonsterAvatarAnim(mRig, timeSec, m.aiState, m.stunTimer > 0);
     }
     for (const [id, mRig] of this.monsterAvatars.entries()) {

@@ -1,5 +1,7 @@
 # LLM IMPLEMENTATION ROADMAP & PROMPT PLAYBOOK
 
+> **Catatan cerita:** alur, tahun, dan misi di dokumen ini sudah diganti. Versi yang berlaku ada di `src/story/`.
+
 > **Catatan arah visual:** gaya retro PS1 dan UI terminal neon di dokumen ini sudah diganti dengan gaya sinematik "Senja Merapi". Lihat `README.md` dan `src/render/`. Aturan gameplay, cerita, dan jaringan tetap berlaku.
 # **LOST SCIENTIST: BULAKSUMUR 2345**
 

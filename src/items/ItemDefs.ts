@@ -72,29 +72,5 @@ export function takeFromSlot(inv: Inventory, slot: number, n = 1): ItemId | null
   return s.id;
 }
 
-/** World placement per stage: item, x, z. Height follows the walkable floor. */
-export const ITEM_SPAWNS: Record<number, [ItemId, number, number][]> = {
-  1: [
-    ['crowbar', 5.6, 31], ['medkit', -6.5, 37], ['flare', 3, 38], ['petasan', -24, 12], ['emp', 30, 9], ['kopi', -4.5, -15.5],
-    ['scanner', -22, -30], ['jamu', 8.5, -44], ['flare', -5, -60], ['medkit', 8, -66], ['battery', 37, 18], ['petasan', -30, -16], ['crystal', 20, 44], ['emp', 22, -36]
-  ],
-  2: [
-    ['flare', -40, -8], ['petasan', -33, 6], ['petasan', -15, -5], ['medkit', -22, 20], ['crowbar', -43, 8], ['kopi', -36, -26], ['medkit', 21, -12],
-    ['emp', 34, 10], ['jamu', 24, -20], ['crystal', 42, -10], ['flare', 14, 7], ['battery', 40, 30], ['scanner', 20, 34], ['petasan', 13, -22]
-  ],
-  3: [
-    ['flare', -4, 28], ['medkit', 5, 28], ['crowbar', -6, 24], ['emp', -5.5, -4], ['kopi', 6, 4], ['flare', -30, 10], ['battery', -36, 30], ['jamu', -36, -16],
-    ['medkit', -22, -30], ['scanner', 36, 14], ['emp', 36, -14], ['crystal', 24, -34], ['petasan', 4, -16], ['flare', 7, -31]
-  ],
-  4: [
-    ['flare', -2, 68], ['emp', 5, 61], ['kopi', -11, 60], ['medkit', 10, 56], ['petasan', -12, 38], ['crowbar', 3, 46], ['jamu', 12, 22], ['battery', -11, 20],
-    ['emp', -3, -10], ['flare', 11, -18], ['medkit', -12, -30], ['crystal', 4, -42], ['kopi', -7, -50], ['battery', 12, -62], ['scanner', -12, -66]
-  ],
-  5: [
-    ['emp', -8, 20], ['emp', 8, 20], ['flare', -14, -7], ['flare', 14, -7], ['medkit', -21, 12], ['medkit', 21, 12], ['kopi', 6, -13], ['jamu', -6, -13],
-    ['crystal', -24, 26], ['crowbar', 4, 15], ['petasan', 24, 26], ['battery', -26, 0], ['scanner', 26, 0], ['battery', 4, 34]
-  ]
-};
-
 const CRATE_TABLE: ItemId[] = ['medkit', 'medkit', 'flare', 'flare', 'emp', 'battery', 'battery', 'jamu', 'kopi', 'petasan', 'crystal'];
 export const rollCrateItem = (): ItemId => CRATE_TABLE[Math.floor(Math.random() * CRATE_TABLE.length)];
