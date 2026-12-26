@@ -1,4 +1,6 @@
 # GAME DESIGN DOCUMENT (GDD)
+
+> **Catatan arah visual:** gaya retro PS1 dan UI terminal neon di dokumen ini sudah diganti dengan gaya sinematik "Senja Merapi". Lihat `README.md` dan `src/render/`. Aturan gameplay, cerita, dan jaringan tetap berlaku.
 # **ZERO-POINT: BULAKSUMUR 2345**
 *Co-op 3D First-Person Retro PS1 Sci-Fi Horror-Adventure (2–5 Players)*
 

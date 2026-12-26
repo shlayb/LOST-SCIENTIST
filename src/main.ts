@@ -1,4 +1,5 @@
-import './styles/visor.css';
+import '@fontsource-variable/archivo/wdth.css';
+import './styles/ui.css';
 import { GameApp } from './core/GameApp';
 
 window.addEventListener('DOMContentLoaded', () => {
@@ -7,5 +8,6 @@ window.addEventListener('DOMContentLoaded', () => {
   const markersLayer = document.getElementById('markers-layer') as HTMLElement;
   const cracksEl = document.getElementById('visor-cracks') as HTMLElement;
 
-  new GameApp(canvas, uiRoot, markersLayer, cracksEl);
+  const app = new GameApp(canvas, uiRoot, markersLayer, cracksEl);
+  if (import.meta.env.DEV) Object.assign(window, { __app: app });
 });

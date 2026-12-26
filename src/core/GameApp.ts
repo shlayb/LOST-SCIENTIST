@@ -15,17 +15,18 @@ import {
   WorldSnapshot
 } from '../net/protocol';
 import {
-  buildGSPBuilding,
   buildMonsterAvatarMesh,
   buildScientistAvatarMesh,
-  buildTuguJogja,
   MonsterAvatarRig,
   ScientistAvatarRig,
   updateMonsterAvatarAnim,
   updateScientistAvatarPose
-} from '../render/ProceduralPrefabs';
-import { PS1Renderer } from '../render/PS1Renderer';
-import { GameUI } from '../ui/GameUI';
+} from '../render/Characters';
+import { Atmosphere, atmosUniforms, STAGE_MOOD } from '../render/Atmosphere';
+import { CinematicRenderer, GraphicsQuality } from '../render/CinematicRenderer';
+import { buildMenuDiorama } from '../render/MenuDiorama';
+import { createGhostMaterial, createGlowMaterial, GhostMaterial } from '../render/SurfaceMaterial';
+import { escapeHtml, GameUI } from '../ui/GameUI';
 import { STAGE_TITLES } from '../world/LoreLogsData';
 import { buildStageWorld } from '../world/StagesBuilder';
 import { BuiltStage, HostStageHelpers, InteractableItem } from '../world/StageTypes';
@@ -33,8 +34,15 @@ import { InputManager } from './InputManager';
 import { PhysicsWorld } from './PhysicsAABB';
 import { SaveData, SaveManager } from './SaveManager';
 
+const FLASHLIGHT_INTENSITY = 21;
+
+// Scanner beacons are rebuilt every frame while active, so they share one geometry and material each.
+const BEACON_GEO = new THREE.OctahedronGeometry(1, 0);
+const BEACON_OBJECTIVE = createGlowMaterial(0xffc861, 2.4, { depthTest: false, transparent: true, opacity: 0.85 });
+const BEACON_MONSTER = createGlowMaterial(0xff5038, 2.8, { depthTest: false, transparent: true, opacity: 0.85 });
+
 export class GameApp {
-  private ps1: PS1Renderer;
+  private view: CinematicRenderer;
   private input: InputManager;
   private audio: ProceduralAudio;
   private peer: PeerManager;
@@ -43,7 +51,7 @@ export class GameApp {
   private save: SaveData;
 
   private scene = new THREE.Scene();
-  private ashPoints: THREE.Points | null = null;
+  private atmosphere: Atmosphere | null = null;
   private fxGroup = new THREE.Group();
 
   // Local FPS Lights attached to camera
@@ -109,19 +117,29 @@ export class GameApp {
 
   constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement, markersLayer: HTMLElement, cracksEl: HTMLElement) {
     this.save = SaveManager.load();
-    this.ps1 = new PS1Renderer(canvas);
+    this.view = new CinematicRenderer(canvas);
+    this.view.setQuality(this.save.graphics);
     this.input = new InputManager(canvas);
     this.audio = new ProceduralAudio();
     this.peer = new PeerManager();
     this.physics = new PhysicsWorld();
 
-    this.localSpot = new THREE.SpotLight(0xfff4d6, 3.3, 29, Math.PI / 5.1, 0.44, 1.25);
+    this.localSpot = new THREE.SpotLight(0xffe9c8, FLASHLIGHT_INTENSITY, 34, Math.PI / 5.6, 0.7, 0.8);
+    this.localSpot.castShadow = true;
+    this.localSpot.shadow.mapSize.set(1024, 1024);
+    this.localSpot.shadow.camera.near = 0.3;
+    this.localSpot.shadow.bias = -0.0006;
+    this.localSpot.shadow.normalBias = 0.03;
     this.localSpotTarget = new THREE.Object3D();
-    this.visorGlow = new THREE.PointLight(0x38bdf8, 0.45, 3.2);
+    this.visorGlow = new THREE.PointLight(0xffd9b0, 0.5, 3.2);
 
     this.ui = new GameUI(uiRoot, markersLayer, cracksEl, {
       onNameChange: (name) => {
         this.save = SaveManager.setPlayerName(name);
+      },
+      onGraphicsChange: (g: GraphicsQuality) => {
+        this.save = SaveManager.setGraphics(g);
+        this.view.setQuality(g);
       },
       onHostCreate: () => this.handleCreateHost(),
       onClientJoin: (code) => this.handleJoinClient(code),
@@ -163,7 +181,7 @@ export class GameApp {
     });
 
     this.bindNetworkHandlers();
-    this.buildMenuDiorama();
+    this.enterMenuScene();
     this.input.uiBlocking = true;
     this.ui.showMainMenu(this.save);
 
@@ -176,47 +194,28 @@ export class GameApp {
   }
 
   // ==========================================================================
-  // MENU 3D BACKGROUND DIORAMA (GSP & TUGU IN VOLCANIC ASH)
+  // SCENE LIFECYCLE
   // ==========================================================================
-  private buildMenuDiorama(): void {
+  private enterMenuScene(): void {
     this.clearScene();
     this.phase = 'menu_bg';
-    this.scene.fog = new THREE.FogExp2(0x0d1018, 0.028);
-    this.scene.add(new THREE.HemisphereLight(0x3b4262, 0x08090d, 0.45));
-
-    const gsp = buildGSPBuilding();
-    gsp.position.set(-14, 0, -24);
-    const tugu = buildTuguJogja();
-    tugu.group.position.set(16, 0, -18);
-
-    const pLight = new THREE.PointLight(0xc084fc, 3.0, 35);
-    pLight.position.set(16, 11, -18);
-
-    this.scene.add(gsp, tugu.group, pLight);
-    this.createVolcanicAshParticles();
-  }
-
-  private createVolcanicAshParticles(): void {
-    const count = 420;
-    const positions = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      positions[i * 3] = (Math.random() - 0.5) * 90;
-      positions[i * 3 + 1] = Math.random() * 24;
-      positions[i * 3 + 2] = (Math.random() - 0.5) * 90;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const mat = new THREE.PointsMaterial({
-      color: 0xcbd5e1,
-      size: 0.18,
-      transparent: true,
-      opacity: 0.55
-    });
-    this.ashPoints = new THREE.Points(geo, mat);
-    this.scene.add(this.ashPoints);
+    this.activeStage = null;
+    this.localSpot.intensity = 0;
+    this.visorGlow.intensity = 0;
+    this.atmosphere = buildMenuDiorama(this.scene, this.view.renderer);
+    this.view.setAtmosphere(this.atmosphere);
   }
 
   private clearScene(): void {
+    // Release GPU memory of the previous stage; shared materials and textures stay cached.
+    this.scene.remove(this.localSpot, this.localSpotTarget, this.visorGlow);
+    this.scene.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh || (o as THREE.Points).isPoints) mesh.geometry.dispose();
+      if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose();
+      if ((o as THREE.Light).isLight) (o as THREE.Light).dispose();
+    });
+
     this.scene = new THREE.Scene();
     this.fxGroup = new THREE.Group();
     this.scanBeaconGroup = new THREE.Group();
@@ -228,7 +227,6 @@ export class GameApp {
     this.monsterAvatars.clear();
     this.decoyMeshes = [];
     this.transientSpheres = [];
-    this.ashPoints = null;
   }
 
   // ==========================================================================
@@ -330,7 +328,7 @@ export class GameApp {
     this.peer.shutdown();
     this.input.releasePointerLock();
     this.input.uiBlocking = true;
-    this.buildMenuDiorama();
+    this.enterMenuScene();
     this.save = SaveManager.load();
     this.ui.showMainMenu(this.save, errMsg);
   }
@@ -614,10 +612,12 @@ export class GameApp {
 
   private enterPlayingStage(stageIndex: number): void {
     this.clearScene();
-    this.createVolcanicAshParticles();
+    this.atmosphere = new Atmosphere(this.scene, STAGE_MOOD[stageIndex] ?? 'senja', this.view.renderer);
+    this.view.setAtmosphere(this.atmosphere);
+    this.visorGlow.intensity = 0.5;
 
     const playerCount = Math.max(1, this.lobbyPlayers.length);
-    this.activeStage = buildStageWorld(stageIndex, this.scene, this.physics, playerCount);
+    this.activeStage = buildStageWorld(stageIndex, this.scene, this.physics, playerCount, this.atmosphere);
 
     // Position players at stage spawn points
     const myIndex = Math.max(0, this.lobbyPlayers.findIndex((p) => p.id === this.peer.localId));
@@ -830,7 +830,7 @@ export class GameApp {
         this.audio.playScannerPulse();
         this.scanPulse = 1.0;
         this.scannerHighlightTimer = 5.0;
-        this.spawnExpandSphere(pos, 0x38f8e8, 18, 0.8);
+        this.spawnExpandSphere(pos, 0x8fe4f0, 18, 0.8);
         break;
       case 'emp':
         this.audio.playEmpBlast();
@@ -838,14 +838,14 @@ export class GameApp {
         break;
       case 'spray':
         this.audio.playBioSpray();
-        this.spawnExpandSphere(pos, 0x34f584, 5.5, 0.7);
+        this.spawnExpandSphere(pos, 0x9be08a, 5.5, 0.7);
         break;
       case 'weld':
         this.audio.playWelderSpark();
         break;
       case 'shriek':
         this.audio.playSirenShriek();
-        this.spawnExpandSphere(pos, 0xff2a4b, 7.5, 0.5);
+        this.spawnExpandSphere(pos, 0xff5038, 7.5, 0.5);
         break;
       case 'stalker_lock':
         this.audio.playStalkerFreezeThud();
@@ -864,11 +864,12 @@ export class GameApp {
 
   private spawnExpandSphere(pos: [number, number, number], hex: number, maxRadius: number, maxLife: number): void {
     const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 10, 8),
-      new THREE.MeshBasicMaterial({ color: hex, wireframe: true, transparent: true, opacity: 0.75 })
+      new THREE.SphereGeometry(1, 48, 32),
+      createGhostMaterial(hex, 3.2, 0.02)
     );
     mesh.position.set(pos[0], pos[1], pos[2]);
     mesh.userData.maxRadius = maxRadius;
+    mesh.userData.color = new THREE.Color(hex);
     this.fxGroup.add(mesh);
     this.transientSpheres.push({ mesh, life: maxLife, maxLife });
   }
@@ -903,23 +904,22 @@ export class GameApp {
     this.lastFrameTime = nowMs;
     const timeSec = nowMs / 1000;
 
-    // Update volcanic ash snowfall
-    if (this.ashPoints) {
-      const attr = this.ashPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
-      for (let i = 0; i < attr.count; i++) {
-        let y = attr.getY(i) - dt * 1.4;
-        if (y < 0) y = 23;
-        attr.setY(i, y);
-      }
-      attr.needsUpdate = true;
-    }
+    atmosUniforms.uTime.value = timeSec % 3600;
 
     if (this.phase === 'menu_bg' || this.phase === 'prologue' || this.phase === 'ending') {
-      // Orbiting menu camera over PS1 ruined UGM & Tugu Jogja
-      const angle = timeSec * 0.14;
-      this.ps1.camera.position.set(Math.sin(angle) * 28, 10.5, Math.cos(angle) * 28 - 10);
-      this.ps1.camera.lookAt(0, 5, -20);
-      this.ps1.render(this.scene, timeSec, 0.15, 0, 0, 0x0d1018);
+      const cam = this.view.camera;
+      cam.rotation.order = 'XYZ';
+      if (this.phase === 'ending' && this.activeStage) {
+        const a = timeSec * 0.05;
+        cam.position.set(Math.sin(a) * 21, 5.5, 4 + Math.cos(a) * 21);
+        cam.lookAt(0, 7, 4);
+      } else {
+        // Held shot with a slow handheld drift
+        cam.position.set(-1.4 + Math.sin(timeSec * 0.11) * 0.5, 1.75 + Math.sin(timeSec * 0.17) * 0.08, 27);
+        cam.lookAt(-1.2 + Math.sin(timeSec * 0.07) * 0.4, 7.0, -30);
+      }
+      this.atmosphere?.follow(new THREE.Vector3(0, 0, 0));
+      this.view.render(this.scene, timeSec, 0, 0, 0);
       return;
     }
 
@@ -938,14 +938,8 @@ export class GameApp {
     this.damageFlash = Math.max(0, this.damageFlash - dt * 1.8);
     this.scanPulse = Math.max(0, this.scanPulse - dt * 1.3);
 
-    this.ps1.render(
-      this.scene,
-      timeSec,
-      instability,
-      this.damageFlash,
-      this.scanPulse,
-      this.activeStage.fogColor
-    );
+    this.atmosphere?.follow(this.localPos);
+    this.view.render(this.scene, timeSec, instability, this.damageFlash, this.scanPulse);
   }
 
   private updateLocalPlayerControls(dt: number, timeSec: number): void {
@@ -991,7 +985,7 @@ export class GameApp {
           x: px,
           y: py,
           z: pz,
-          label: 'CEK TITIK INI!'
+          label: 'Cek titik ini'
         });
       }
       if (this.input.consumePress('KeyQ') && this.gadgetCooldown <= 0 && !me.downed) {
@@ -1092,21 +1086,24 @@ export class GameApp {
 
     // Position Camera & Local Helmet Flashlight
     const eyeH = me.downed ? 0.62 : crouching ? 1.05 : 1.64;
-    this.ps1.camera.position.set(this.localPos.x, this.localPos.y + eyeH + bobY, this.localPos.z);
-    this.ps1.camera.rotation.order = 'YXZ';
-    this.ps1.camera.rotation.y = this.input.yaw;
-    this.ps1.camera.rotation.x = this.input.pitch;
-    this.ps1.camera.rotation.z = me.downed ? 0.25 : 0;
+    this.view.camera.position.set(this.localPos.x, this.localPos.y + eyeH + bobY, this.localPos.z);
+    this.view.camera.rotation.order = 'YXZ';
+    this.view.camera.rotation.y = this.input.yaw;
+    this.view.camera.rotation.x = this.input.pitch;
+    this.view.camera.rotation.z = me.downed ? 0.25 : 0;
 
     if (me.battery <= 0.1) this.localFlashlight = false;
     const beamOn = this.localFlashlight && me.battery > 0.1 && !me.downed;
 
-    const lookDir = new THREE.Vector3(0, 0, -1).applyEuler(this.ps1.camera.rotation);
-    this.localSpot.position.copy(this.ps1.camera.position);
-    this.localSpotTarget.position.copy(this.ps1.camera.position).addScaledVector(lookDir, 12);
-    this.localSpot.intensity = beamOn ? 3.4 : 0;
-    this.visorGlow.position.copy(this.ps1.camera.position);
-    this.visorGlow.color.setHex(me.downed ? 0xff2a4b : 0x38bdf8);
+    const lookDir = new THREE.Vector3(0, 0, -1).applyEuler(this.view.camera.rotation);
+    // Held at the right shoulder so shadows separate from the objects that cast them
+    const side = new THREE.Vector3(0.24, -0.2, 0.05).applyEuler(this.view.camera.rotation);
+    this.localSpot.position.copy(this.view.camera.position).add(side);
+    this.localSpotTarget.position.copy(this.view.camera.position).addScaledVector(lookDir, 12);
+    this.localSpot.intensity = beamOn ? FLASHLIGHT_INTENSITY : 0;
+    this.localSpot.shadow.autoUpdate = beamOn;
+    this.visorGlow.position.copy(this.view.camera.position);
+    this.visorGlow.color.setHex(me.downed ? 0xff5038 : 0xffd9b0);
 
     // Check Interaction / Teammate Revive Target
     const { promptText, holdPct } = this.handleLocalInteraction(dt, me, lookDir);
@@ -1176,9 +1173,9 @@ export class GameApp {
     let bestScore = Infinity;
 
     for (const item of this.activeStage.interactables) {
-      const dx = item.x - this.ps1.camera.position.x;
-      const dy = item.y - this.ps1.camera.position.y;
-      const dz = item.z - this.ps1.camera.position.z;
+      const dx = item.x - this.view.camera.position.x;
+      const dy = item.y - this.view.camera.position.y;
+      const dz = item.z - this.view.camera.position.z;
       const dist = Math.hypot(dx, dy, dz);
       if (dist > item.radius) continue;
 
@@ -1431,10 +1428,7 @@ export class GameApp {
 
     // 3. Audio Decoy Beacons
     while (this.decoyMeshes.length < snap.decoys.length) {
-      const dm = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.32, 0),
-        new THREE.MeshBasicMaterial({ color: 0xeab308, wireframe: true })
-      );
+      const dm = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.035, 10, 32), createGlowMaterial(0xffc861, 3));
       this.fxGroup.add(dm);
       this.decoyMeshes.push(dm);
     }
@@ -1458,7 +1452,8 @@ export class GameApp {
         const prog = 1 - s.life / s.maxLife;
         const r = 0.4 + prog * (s.mesh.userData.maxRadius as number);
         s.mesh.scale.setScalar(r);
-        (s.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - prog) * 0.65;
+        const tint = s.mesh.userData.color as THREE.Color;
+        (s.mesh.material as GhostMaterial).uniforms.uColor.value.copy(tint).multiplyScalar((1 - prog) * (1 - prog));
       }
     }
 
@@ -1481,15 +1476,13 @@ export class GameApp {
     const me = this.getMySnapshotPlayer();
     if (!me) return;
 
-    const objMat = new THREE.MeshBasicMaterial({ color: 0x38f8e8, wireframe: true, depthTest: false });
-    const monMat = new THREE.MeshBasicMaterial({ color: 0xff2a4b, wireframe: true, depthTest: false });
-
     for (const item of this.activeStage.interactables) {
       if (!item.isObjectiveTarget && !item.logId) continue;
       if (Math.hypot(item.x - this.localPos.x, item.z - this.localPos.z) > 28) continue;
       if (!item.getPrompt(snap.flags, me)) continue;
 
-      const d = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), objMat);
+      const d = new THREE.Mesh(BEACON_GEO, BEACON_OBJECTIVE);
+      d.scale.set(0.24, 0.36, 0.24);
       d.position.set(item.x, item.y + 0.8, item.z);
       d.rotation.y = timeSec * 3;
       this.scanBeaconGroup.add(d);
@@ -1497,7 +1490,8 @@ export class GameApp {
 
     for (const m of snap.monsters) {
       if (Math.hypot(m.x - this.localPos.x, m.z - this.localPos.z) > 30) continue;
-      const d = new THREE.Mesh(new THREE.OctahedronGeometry(0.65, 0), monMat);
+      const d = new THREE.Mesh(BEACON_GEO, BEACON_MONSTER);
+      d.scale.set(0.32, 0.5, 0.32);
       d.position.set(m.x, m.y + 1.4, m.z);
       d.rotation.y = -timeSec * 4;
       this.scanBeaconGroup.add(d);
@@ -1517,21 +1511,22 @@ export class GameApp {
       if (p.id === this.peer.localId) continue;
       const dist = Math.hypot(p.x - this.localPos.x, p.z - this.localPos.z);
       if (!p.downed && dist > 20) continue;
-      const proj = this.ps1.projectToScreen(new THREE.Vector3(p.x, p.y + (p.downed ? 1.0 : 2.05), p.z));
+      const proj = this.view.projectToScreen(new THREE.Vector3(p.x, p.y + (p.downed ? 1.0 : 2.05), p.z));
       if (!proj.visible) continue;
 
+      const at = `style="left:${proj.x}px;top:${proj.y}px;"`;
       if (p.downed) {
-        html += `<div class="world-marker downed" style="left:${proj.x}px;top:${proj.y}px;">! TOLONG ${p.name} (${Math.ceil(p.downedTimer)}s)</div>`;
+        html += `<div class="world-marker downed" ${at}><b>${escapeHtml(p.name)}</b><span>tumbang, ${Math.ceil(p.downedTimer)} dtk</span></div>`;
       } else {
-        html += `<div class="world-marker" style="left:${proj.x}px;top:${proj.y}px;">${p.name} [${Math.round(dist)}m]</div>`;
+        html += `<div class="world-marker" ${at}><b>${escapeHtml(p.name)}</b><span>${Math.round(dist)} m</span></div>`;
       }
     }
 
     for (const pm of this.pingMarkers) {
       const dist = Math.hypot(pm.x - this.localPos.x, pm.z - this.localPos.z);
-      const proj = this.ps1.projectToScreen(new THREE.Vector3(pm.x, pm.y, pm.z));
+      const proj = this.view.projectToScreen(new THREE.Vector3(pm.x, pm.y, pm.z));
       if (!proj.visible) continue;
-      html += `<div class="world-marker ping" style="left:${proj.x}px;top:${proj.y}px;">◆ ${pm.senderName}: ${pm.label} (${Math.round(dist)}m)</div>`;
+      html += `<div class="world-marker ping" style="left:${proj.x}px;top:${proj.y}px;"><b>${escapeHtml(pm.label)}</b><span>${escapeHtml(pm.senderName)}, ${Math.round(dist)} m</span></div>`;
     }
 
     layer.innerHTML = html;

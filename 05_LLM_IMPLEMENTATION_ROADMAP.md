@@ -1,4 +1,6 @@
 # LLM IMPLEMENTATION ROADMAP & PROMPT PLAYBOOK
+
+> **Catatan arah visual:** gaya retro PS1 dan UI terminal neon di dokumen ini sudah diganti dengan gaya sinematik "Senja Merapi". Lihat `README.md` dan `src/render/`. Aturan gameplay, cerita, dan jaringan tetap berlaku.
 # **ZERO-POINT: BULAKSUMUR 2345**
 
 Dokumen ini adalah panduan eksekusi langkah-demi-langkah untuk **Coding LLM / AI Coding Agent** (seperti Antigravity, Claude Code, Cursor, atau Codex) agar dapat membangun seluruh proyek game dari nol hingga siap di-deploy ke **Vercel** tanpa *placeholder*, tanpa *missing assets*, dan tanpa *bug* sinkronisasi PeerJS.

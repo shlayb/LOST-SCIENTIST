@@ -3,13 +3,14 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "3D First-Person Retro PS1 Co-op Sci-Fi Horror Adventure (2-5 Players) in Ruined UGM & Jogja using Three.js + PeerJS",
+  "description": "First-Person Co-op Sci-Fi Horror Adventure (2-5 Players) in Ruined UGM & Jogja using Three.js + PeerJS",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/archivo": "^6.0.0",
     "peerjs": "^1.5.4",
     "three": "^0.169.0"
   },

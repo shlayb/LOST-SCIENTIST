@@ -1,3 +1,5 @@
+import type { GraphicsQuality } from '../render/CinematicRenderer';
+import { MOODS, STAGE_MOOD } from '../render/Atmosphere';
 import { SaveData } from '../core/SaveManager';
 import {
   ALL_ROLES,
@@ -9,11 +11,37 @@ import {
   ScientistRole,
   WorldSnapshot
 } from '../net/protocol';
-import { ENDING_SCRIPTS, LORE_LOGS, PROLOGUE_TEXT, STAGE_TITLES } from '../world/LoreLogsData';
+import { ENDING_SCRIPTS, LORE_LOGS, PROLOGUE, STAGE_TITLES } from '../world/LoreLogsData';
 import { ModalKind } from '../world/StageTypes';
+
+export function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+const GRAPHICS_LABEL: Record<GraphicsQuality, string> = { auto: 'Otomatis', high: 'Tinggi', light: 'Ringan' };
+const BACKUP_LABEL: Record<BackupToolType, string> = {
+  none: '',
+  mini_emp: 'Mini-EMP',
+  portable_scanner: 'Mini-Scanner',
+  med_spray: 'Med-Spray'
+};
+const REAGENT_LABEL: Record<string, string> = { CYAN: 'Sian-Lumut', SULFUR: 'Sulfur-Merapi', VIOLET: 'Isotop-Ungu' };
+
+const key = (k: string) => `<kbd>${k}</kbd>`;
+
+/** Stage scripts write prompts as "[Tahan E] Lakukan sesuatu >>"; the HUD shows a key cap and plain text. */
+function parsePrompt(raw: string): { cap: string; hold: boolean; locked: boolean; text: string } {
+  const text = raw.replace(/\s*>>\s*$/, '');
+  const m = /^\[(Tahan )?E\]\s*(.*)$/.exec(text);
+  if (m) return { cap: 'E', hold: Boolean(m[1]), locked: false, text: m[2] };
+  const lock = /^\[(?:Gerbang )?Terkunci(?:\s*—\s*([^\]]*))?\]\s*(.*)$/.exec(text);
+  if (lock) return { cap: '', hold: false, locked: true, text: (lock[1] || lock[2] || '').trim() };
+  return { cap: '', hold: false, locked: false, text };
+}
 
 export interface UICallbacks {
   onNameChange: (name: string) => void;
+  onGraphicsChange: (quality: GraphicsQuality) => void;
   onHostCreate: () => void;
   onClientJoin: (code: string) => void;
   onStartSolo: () => void;
@@ -39,7 +67,11 @@ export class GameUI {
   private activeScreen: 'menu' | 'lobby' | 'cutscene' | 'hud' | 'wipe' = 'menu';
   private activeModal: { kind: ModalKind | 'archive' | 'single_log'; targetId?: string; logId?: number } | null = null;
   private chatOpen = false;
-  private radioHistory: { sender: string; text: string; isMimic?: boolean; isSystem?: boolean }[] = [];
+  private radioHistory: { sender: string; text: string; isMimic?: boolean; isSystem?: boolean; at: number }[] = [];
+  private lastHtml: Record<string, string> = {};
+  private latestFlags: WorldSnapshot['flags'] | null = null;
+  private merapiDeg = 0;
+  private merapiVisible = true;
 
   // Cached HUD DOM nodes for fast 60fps updates
   private hudEls: Record<string, HTMLElement> = {};
@@ -67,32 +99,34 @@ export class GameUI {
     this.cracksOverlay.classList.add('hidden');
 
     this.root.innerHTML = `
-      <div class="interactive-screen">
-        <div class="crt-panel">
-          <h1 class="title-glitch">ZERO-POINT // BULAKSUMUR 2345</h1>
-          <div class="subtitle-tag">Co-op 3D Retro PS1 Sci-Fi Horror Adventure (2–5 Pemain • Three.js + PeerJS)</div>
-          ${errorMsg ? `<div style="background:rgba(180,15,35,0.4);border:1px solid var(--crimson);padding:8px 12px;margin-bottom:14px;color:#ffd8df;font-size:12px;">! ${errorMsg}</div>` : ''}
-          <div class="menu-grid">
-            <div class="menu-actions">
-              <label style="font-size:11px;color:var(--amber);">IDENTITAS ILMUWAN (TAHUN 2345):</label>
-              <input id="inp-name" class="input-text" maxlength="14" value="${save.playerName}" />
-              <button id="btn-host" class="btn">[ BUAT EKSPEDISI CO-OP (HOST 2–5 PEMAIN) ]</button>
-              <div style="display:flex;gap:8px;">
-                <input id="inp-code" class="input-text" style="flex:1;" placeholder="KODE: UGM-XXXX" maxlength="8" />
-                <button id="btn-join" class="btn amber">[ GABUNG ]</button>
-              </div>
-              <button id="btn-solo" class="btn">[ SIMULASI SOLO (1 PEMAIN / OFFLINE) ]</button>
-              <button id="btn-logs" class="btn">[ ARSIP DOKUMEN UGM (${save.collectedLogs.length}/10 TERBUKA) ]</button>
+      <main class="screen title-screen">
+        <header class="title-block">
+          <h1 class="game-title">Zero<br />Point</h1>
+          <p class="game-sub">Bulaksumur 2345</p>
+        </header>
+
+        ${errorMsg ? `<p class="notice" role="alert">${escapeHtml(errorMsg)}</p>` : ''}
+
+        <nav class="title-menu" aria-label="Menu utama">
+          <button id="btn-solo" class="menu-item"><span>Main sendiri</span></button>
+          <button id="btn-host" class="menu-item"><span>Buat ekspedisi</span><small>Co-op 2–5 pemain</small></button>
+          <form id="join-form" class="menu-join">
+            <label for="inp-code">Gabung dengan kode</label>
+            <div class="field-row">
+              <input id="inp-code" class="field" placeholder="UGM-XXXX" maxlength="8" autocomplete="off" spellcheck="false" />
+              <button id="btn-join" class="btn" type="submit">Gabung</button>
             </div>
-            <div class="box-section" style="font-size:12px;line-height:1.55;color:#c9f7f2;">
-              <div class="box-title">BRIEFING MISI DARURAT</div>
-              <p style="margin:0 0 8px;">Uji coba Portal tahun <strong>2345</strong> mengalami pembajakan frekuensi dan melempar tim kalian ke reruntuhan gelap <strong>Kampus UGM & Yogyakarta</strong>.</p>
-              <p style="margin:0 0 8px;color:var(--amber);">• KONTROL: [WASD] Jalan | [Shift] Lari | [Ctrl/C] Endap | [F] Senter | [Q] Gadget Kelas | [R] Backup Tool | [E] Aksi/Revive | [V] Ping | [T] Radio | [Tab] Arsip</p>
-              <p style="margin:0;color:#94a3b8;">• Progress Stage tertinggi terbuka: <strong>STAGE ${save.highestStageUnlocked}/5</strong></p>
-            </div>
-          </div>
+          </form>
+          <button id="btn-logs" class="menu-item minor"><span>Arsip</span><small>${save.collectedLogs.length} dari 10</small></button>
+          <button id="btn-controls" class="menu-item minor"><span>Kontrol</span></button>
+          <button id="btn-graphics" class="menu-item minor"><span>Grafik</span><small id="txt-graphics">${GRAPHICS_LABEL[save.graphics]}</small></button>
+        </nav>
+
+        <div class="title-foot">
+          <label for="inp-name">Namamu di radio</label>
+          <input id="inp-name" class="field" maxlength="14" value="${escapeHtml(save.playerName)}" autocomplete="off" spellcheck="false" />
         </div>
-      </div>
+      </main>
     `;
 
     const nameInp = document.getElementById('inp-name') as HTMLInputElement;
@@ -103,7 +137,8 @@ export class GameUI {
       this.cb.onHostCreate();
     });
 
-    document.getElementById('btn-join')!.addEventListener('click', () => {
+    document.getElementById('join-form')!.addEventListener('submit', (e) => {
+      e.preventDefault();
       this.cb.onNameChange(nameInp.value);
       const code = (document.getElementById('inp-code') as HTMLInputElement).value;
       this.cb.onClientJoin(code);
@@ -115,31 +150,58 @@ export class GameUI {
     });
 
     document.getElementById('btn-logs')!.addEventListener('click', () => {
-      this.showArchiveOverlayInMenu(save);
+      this.showMenuSheet(save, `Arsip UGM`, `${save.collectedLogs.length} dari 10 dokumen ditemukan`, this.archiveList(save.collectedLogs));
+    });
+    document.getElementById('btn-controls')!.addEventListener('click', () => {
+      this.showMenuSheet(save, 'Kontrol', '', this.controlsList());
+    });
+
+    let quality = save.graphics;
+    document.getElementById('btn-graphics')!.addEventListener('click', () => {
+      const order: GraphicsQuality[] = ['auto', 'high', 'light'];
+      quality = order[(order.indexOf(quality) + 1) % order.length];
+      save.graphics = quality;
+      document.getElementById('txt-graphics')!.textContent = GRAPHICS_LABEL[quality];
+      this.cb.onGraphicsChange(quality);
     });
   }
 
-  private showArchiveOverlayInMenu(save: SaveData): void {
-    const itemsHtml = LORE_LOGS.map((l) => {
-      const unlocked = save.collectedLogs.includes(l.id);
-      return `
-        <div class="box-section" style="margin-bottom:8px;opacity:${unlocked ? '1' : '0.45'}">
-          <div style="color:var(--amber);font-size:12px;font-weight:bold;">${unlocked ? l.title : `LOG #0${l.id} [TERENKRIPSI — TEMUKAN DI STAGE ${l.stage}]`}</div>
-          ${unlocked ? `<div style="font-size:11px;color:#94a3b8;margin:2px 0 6px;">${l.authorDate}</div><div style="font-size:12px;color:#e2f8ff;line-height:1.45;">${l.content}</div>` : ''}
-        </div>
-      `;
-    }).join('');
+  private controlsList(): string {
+    const rows: [string, string][] = [
+      [['W', 'A', 'S', 'D'].map(key).join(''), 'Jalan'],
+      [key('Shift'), 'Lari. Berisik, dan memakai stamina'],
+      [`${key('Ctrl')}${key('C')}`, 'Mengendap, hampir tanpa suara'],
+      [key('E'), 'Ambil, tahan untuk memperbaiki atau membangunkan rekan'],
+      [key('F'), 'Senter'],
+      [key('Q'), 'Gadget kelasmu'],
+      [key('R'), 'Alat cadangan'],
+      [key('V'), 'Tandai titik untuk tim'],
+      [key('T'), 'Pesan radio'],
+      [key('Tab'), 'Arsip']
+    ];
+    return `<dl class="controls">${rows.map(([k, d]) => `<div><dt>${k}</dt><dd>${d}</dd></div>`).join('')}</dl>`;
+  }
 
+  private archiveList(collected: number[]): string {
+    return `<ol class="archive">${LORE_LOGS.map((l) => {
+      const ok = collected.includes(l.id);
+      return ok
+        ? `<li><h3>${l.title}</h3><p class="meta">${l.authorDate}</p><p>${l.content}</p></li>`
+        : `<li class="missing"><h3>Dokumen ${l.id} belum ditemukan</h3><p class="meta">Cari di stage ${l.stage}</p></li>`;
+    }).join('')}</ol>`;
+  }
+
+  private showMenuSheet(save: SaveData, title: string, sub: string, content: string): void {
     this.root.innerHTML = `
-      <div class="interactive-screen">
-        <div class="crt-panel">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-            <div class="title-glitch" style="font-size:20px;">ARSIP RAHASIA PROYEK SUMBU NOL (${save.collectedLogs.length}/10)</div>
-            <button id="btn-back-menu" class="btn amber">[ KEMBALI ]</button>
-          </div>
-          <div style="max-height:66vh;overflow-y:auto;">${itemsHtml}</div>
-        </div>
-      </div>
+      <main class="screen sheet-screen">
+        <section class="sheet">
+          <header class="sheet-head">
+            <div><h2>${title}</h2>${sub ? `<p class="meta">${sub}</p>` : ''}</div>
+            <button id="btn-back-menu" class="btn">Kembali</button>
+          </header>
+          <div class="sheet-body">${content}</div>
+        </section>
+      </main>
     `;
     document.getElementById('btn-back-menu')!.addEventListener('click', () => this.showMainMenu(save));
   }
@@ -158,19 +220,19 @@ export class GameUI {
     this.activeScreen = 'lobby';
     const me = players.find((p) => p.id === localId) ?? players[0];
     const takenRoles = new Set(players.filter((p) => p.id !== localId).map((p) => p.role));
+    const solo = roomCode === 'SOLO';
 
-    const rosterHtml = Array.from({ length: 5 }, (_, idx) => {
+    const rosterHtml = Array.from({ length: solo ? 1 : 5 }, (_, idx) => {
       const p = players[idx];
-      if (!p) {
-        return `<div class="roster-row" style="opacity:0.4;border-left-color:#475569;"><span>SLOT ${idx + 1}: MENUNGGU KRU...</span><span>--</span></div>`;
-      }
-      const rMeta = ROLE_META[p.role];
+      if (!p) return `<li class="empty">Menunggu kru</li>`;
+      const state = p.isHost ? 'Ketua tim' : p.ready ? 'Siap' : 'Memilih';
       return `
-        <div class="roster-row" style="border-left-color:${rMeta.cssColor}">
-          <span><strong>${p.isHost ? '[HOST] ' : ''}${p.name}</strong> — ${rMeta.title}</span>
-          <span style="color:${p.ready || p.isHost ? 'var(--emerald)' : 'var(--amber)'}">${p.isHost ? 'KOMANDAN' : p.ready ? 'SIAP ✓' : 'MEMILIH...'}</span>
-        </div>
-      `;
+        <li style="--role:${ROLE_META[p.role].cssColor}">
+          <span class="dot"></span>
+          <b>${escapeHtml(p.name)}</b>
+          <span class="meta">${ROLE_META[p.role].title}</span>
+          <span class="state ${p.ready || p.isHost ? 'ok' : ''}">${state}</span>
+        </li>`;
     }).join('');
 
     const rolesHtml = ALL_ROLES.map((r) => {
@@ -178,77 +240,65 @@ export class GameUI {
       const selected = me?.role === r;
       const taken = takenRoles.has(r);
       return `
-        <div class="role-card ${selected ? 'selected' : ''} ${taken ? 'taken' : ''}" data-role="${r}">
-          <div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:bold;color:${meta.cssColor}">
-            <span>${meta.codeName} // ${meta.title}</span>
-            <span>${selected ? '[DIPILIH]' : taken ? '[DIPAKAI REKAN]' : '[PILIH]'}</span>
-          </div>
-          <div style="font-size:11px;color:#e2f8ff;margin-top:3px;"><strong>[Q] ${meta.gadgetName}:</strong> ${meta.gadgetDesc}</div>
-          <div style="font-size:10.5px;color:var(--amber);margin-top:2px;">Pasif: ${meta.passiveDesc}</div>
-        </div>
-      `;
+        <button class="role ${selected ? 'selected' : ''}" data-role="${r}" style="--role:${meta.cssColor}" aria-pressed="${selected}" ${taken ? 'disabled' : ''}>
+          <span class="role-name"><b>${meta.title}</b><small>${taken ? 'Dipakai rekan' : meta.codeName}</small></span>
+          <span class="role-gadget">${meta.gadgetName}</span>
+          <span class="role-desc">${meta.gadgetDesc} ${meta.passiveDesc}</span>
+        </button>`;
     }).join('');
 
     const stInfo = STAGE_TITLES[stageIndex] ?? STAGE_TITLES[1];
 
     this.root.innerHTML = `
-      <div class="interactive-screen">
-        <div class="crt-panel">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
-            <div>
-              <div class="title-glitch" style="font-size:21px;">LOBBY EKSPEDISI // KODE ROOM: <span style="color:var(--amber)">${roomCode}</span></div>
-              <div style="font-size:11.5px;color:#94a3b8;">Bagikan kode <strong>${roomCode}</strong> ke 1–4 temanmu untuk bergabung via PeerJS P2P!</div>
-            </div>
-            <button id="btn-copy-code" class="btn amber">[ SALIN KODE ]</button>
-          </div>
-
-          <div class="box-section" style="margin-top:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-            <div>
-              <div style="font-size:12px;color:var(--amber);font-weight:bold;">${stInfo.name}</div>
-              <div style="font-size:11px;color:#cbd5e1;">${stInfo.subtitle}</div>
-            </div>
+      <main class="screen lobby-screen">
+        <section class="lobby-side">
+          <div class="stage-pick">
+            <p class="meta">Stage ${stageIndex} dari 5</p>
+            <h2>${stInfo.name}</h2>
+            <p>${stInfo.subtitle}</p>
             ${
-              isHost
-                ? `<div style="display:flex;gap:6px;">
-                    <button id="btn-prev-st" class="btn" ${stageIndex <= 1 ? 'disabled' : ''}>&lt;</button>
-                    <button id="btn-next-st" class="btn" ${stageIndex >= highestStage ? 'disabled' : ''}>&gt;</button>
+              isHost && highestStage > 1
+                ? `<div class="field-row">
+                    <button id="btn-prev-st" class="btn" ${stageIndex <= 1 ? 'disabled' : ''}>Sebelumnya</button>
+                    <button id="btn-next-st" class="btn" ${stageIndex >= highestStage ? 'disabled' : ''}>Berikutnya</button>
                    </div>`
-                : `<span style="font-size:11px;color:var(--cyan);">Dipilih oleh Host</span>`
+                : ''
             }
           </div>
-
-          <div class="lobby-grid">
-            <div class="box-section">
-              <div class="box-title">ROSTER TIM ILMUWAN (${players.length}/5)</div>
-              ${rosterHtml}
-              <div style="font-size:11px;color:#94a3b8;margin-top:10px;">
-                *Skala Dinamis Aktif: Tim 1–3 orang otomatis mendapatkan Peti Backup Tool [R] di titik pendaratan.
-              </div>
-            </div>
-            <div class="box-section">
-              <div class="box-title">PILIH SPESIALISASI & GADGET</div>
-              ${rolesHtml}
-            </div>
+          ${
+            solo
+              ? ''
+              : `<div class="room">
+                  <p class="meta">Kode ruang untuk temanmu</p>
+                  <div class="field-row"><output class="room-code">${escapeHtml(roomCode)}</output><button id="btn-copy-code" class="btn">Salin</button></div>
+                </div>`
+          }
+          <div>
+            <p class="meta">${solo ? 'Kru' : `Kru, ${players.length} dari 5`}</p>
+            <ul class="roster">${rosterHtml}</ul>
           </div>
-
-          <div style="display:flex;justify-content:space-between;gap:12px;">
-            <button id="btn-leave-lobby" class="btn crimson">[ BATALKAN ]</button>
+          <div class="lobby-actions">
             ${
               isHost
-                ? `<button id="btn-launch" class="btn amber">[ LUNCURKAN PORTAL EKSPEDISI >> ]</button>`
-                : `<button id="btn-ready" class="btn ${me?.ready ? 'amber' : ''}">[ ${me?.ready ? 'STATUS: SIAP ✓' : 'KLIK UNTUK SIAP'} ]</button>`
+                ? `<button id="btn-launch" class="btn primary">Mulai ekspedisi</button>`
+                : `<button id="btn-ready" class="btn primary">${me?.ready ? 'Batal siap' : 'Aku siap'}</button>`
             }
+            <button id="btn-leave-lobby" class="btn quiet">Keluar</button>
           </div>
-        </div>
-      </div>
+        </section>
+        <section class="lobby-roles">
+          <h2>Pilih keahlianmu</h2>
+          ${rolesHtml}
+        </section>
+      </main>
     `;
 
-    document.getElementById('btn-copy-code')!.addEventListener('click', () => {
+    document.getElementById('btn-copy-code')?.addEventListener('click', () => {
       navigator.clipboard?.writeText(roomCode).catch(() => {});
-      (document.getElementById('btn-copy-code') as HTMLButtonElement).textContent = '[ TERSALIN ✓ ]';
+      (document.getElementById('btn-copy-code') as HTMLButtonElement).textContent = 'Tersalin';
     });
 
-    document.querySelectorAll('.role-card').forEach((el) => {
+    document.querySelectorAll('.role').forEach((el) => {
       el.addEventListener('click', () => {
         const r = (el as HTMLElement).dataset.role as ScientistRole;
         if (!takenRoles.has(r) && me) {
@@ -271,21 +321,22 @@ export class GameUI {
   }
 
   // ==========================================================================
-  // PROLOGUE & 3 ENDINGS CUTSCENE TERMINAL
+  // PROLOGUE & 3 ENDINGS
   // ==========================================================================
   showPrologue(): void {
     this.activeScreen = 'cutscene';
     this.markersLayer.innerHTML = '';
     this.root.innerHTML = `
-      <div class="interactive-screen" style="background:#03060a;">
-        <div class="crt-panel" style="max-width:760px;">
-          <div class="subtitle-tag">TRANSMISI KOTAK HITAM // NEO-NUSANTARA</div>
-          <pre class="terminal-pre">${PROLOGUE_TEXT}</pre>
-          <div style="margin-top:18px;text-align:right;">
-            <button id="btn-prologue-go" class="btn amber">[ BUKA VISOR HELM & MASUK KE KAWAH UGM >> ]</button>
-          </div>
-        </div>
-      </div>
+      <main class="screen story-screen">
+        <article class="story">
+          <p class="meta">${PROLOGUE.place}<br />${PROLOGUE.time}</p>
+          <p class="d1">${PROLOGUE.lines[0]}</p>
+          <p class="d2">${PROLOGUE.lines[1]}</p>
+          <p class="coords d3"><b>${PROLOGUE.coords}</b>${PROLOGUE.zone}</p>
+          <p class="d4">${PROLOGUE.lines[2]}</p>
+          <button id="btn-prologue-go" class="btn primary">Buka visor</button>
+        </article>
+      </main>
     `;
     document.getElementById('btn-prologue-go')!.addEventListener('click', () => this.cb.onPrologueContinue());
   }
@@ -294,21 +345,19 @@ export class GameUI {
     this.activeScreen = 'cutscene';
     this.activeModal = null;
     this.markersLayer.innerHTML = '';
+    this.cracksOverlay.classList.add('hidden');
     const data = ENDING_SCRIPTS[endingId];
     this.root.innerHTML = `
-      <div class="interactive-screen" style="background:rgba(2,5,10,0.94);">
-        <div class="crt-panel" style="max-width:780px;">
-          <h2 class="title-glitch" style="font-size:23px;">${data.title}</h2>
-          <div class="subtitle-tag">${data.subtitle}</div>
-          <pre class="terminal-pre">${data.body}</pre>
-          <div style="margin-top:14px;font-size:12px;color:var(--amber);">
-            Dokumen Rahasia UGM Ditemukan: ${collectedLogsCount} / 10
-          </div>
-          <div style="margin-top:18px;display:flex;justify-content:flex-end;">
-            <button id="btn-end-menu" class="btn amber">[ KEMBALI KE MENU UTAMA ]</button>
-          </div>
-        </div>
-      </div>
+      <main class="screen story-screen">
+        <article class="story ending">
+          <p class="meta">${endingId === 'C' ? 'Ending sejati' : `Ending ${endingId}`}</p>
+          <h2>${data.title}</h2>
+          <p class="lede">${data.subtitle}</p>
+          ${data.body.split(/\n\s*\n/).map((para) => `<p>${para.replace(/\n/g, ' ')}</p>`).join('')}
+          <p class="meta">${collectedLogsCount} dari 10 dokumen UGM ditemukan</p>
+          <button id="btn-end-menu" class="btn primary">Kembali ke menu</button>
+        </article>
+      </main>
     `;
     document.getElementById('btn-end-menu')!.addEventListener('click', () => this.cb.onReturnMainMenu());
   }
@@ -318,121 +367,106 @@ export class GameUI {
     this.activeModal = null;
     this.markersLayer.innerHTML = '';
     this.root.innerHTML = `
-      <div class="interactive-screen" style="background:rgba(45,4,12,0.88);">
-        <div class="crt-panel" style="max-width:560px;border-color:var(--crimson);text-align:center;">
-          <h2 class="title-glitch" style="color:var(--crimson);">SINYAL KRU HILANG // TIM LUMPUIH</h2>
-          <p style="font-size:13px;color:#ffd8df;">Seluruh ilmuwan tumbang di Stage ${stageIndex}. Checkpoint Stage tersimpan.</p>
-          <div style="display:flex;justify-content:center;gap:12px;margin-top:18px;">
-            ${isHost ? `<button id="btn-retry-stage" class="btn amber">[ ULANGI STAGE ${stageIndex} ]</button>` : `<span style="color:var(--amber);font-size:12px;">Menunggu Host mengulang Stage...</span>`}
-            <button id="btn-wipe-menu" class="btn crimson">[ KELUAR KE MENU ]</button>
+      <main class="screen wipe-screen">
+        <section class="wipe">
+          <h2>Seluruh kru tumbang</h2>
+          <p>Stage ${stageIndex} sudah tersimpan. Kalian bisa mencoba lagi dari awal stage ini.</p>
+          <div class="field-row">
+            ${isHost ? `<button id="btn-retry-stage" class="btn primary">Ulangi stage</button>` : `<span class="meta">Menunggu ketua tim mengulang stage</span>`}
+            <button id="btn-wipe-menu" class="btn quiet">Keluar ke menu</button>
           </div>
-        </div>
-      </div>
+        </section>
+      </main>
     `;
     document.getElementById('btn-retry-stage')?.addEventListener('click', () => this.cb.onRetryStage());
     document.getElementById('btn-wipe-menu')!.addEventListener('click', () => this.cb.onReturnMainMenu());
   }
 
   // ==========================================================================
-  // IN-GAME HELMET VISOR HUD
+  // IN-GAME HUD
   // ==========================================================================
   mountInGameHUD(stageIndex: number, roomCode: string): void {
     this.activeScreen = 'hud';
     this.activeModal = null;
     this.chatOpen = false;
-    const stTitle = STAGE_TITLES[stageIndex]?.name ?? `STAGE ${stageIndex}`;
+    this.lastHtml = {};
+    const stTitle = STAGE_TITLES[stageIndex]?.name ?? `Stage ${stageIndex}`;
+    this.merapiDeg = (MOODS[STAGE_MOOD[stageIndex] ?? 'senja'].merapiAzimuth * 180) / Math.PI;
+    this.merapiVisible = !MOODS[STAGE_MOOD[stageIndex] ?? 'senja'].indoor;
+
+    const vital = (id: string, label: string) => `
+      <div class="vital ${id}" id="vital-${id}">
+        <span>${label}</span>
+        <div class="track"><i id="bar-${id}"></i></div>
+        <b id="txt-${id}"></b>
+      </div>`;
 
     this.root.innerHTML = `
-      <div class="visor-hud">
-        <div class="hud-top">
-          <div class="hud-badge">
-            <div style="color:var(--amber);font-size:11px;">REC • 2345.12.26 [ERR:-304Y] // ROOM: ${roomCode} // ${stTitle}</div>
-            <div id="hud-obj" class="hud-objective">Memuat objektif...</div>
-            <div id="hud-sub" style="font-size:11px;color:#94a3b8;margin-top:2px;"></div>
-          </div>
-          <div id="hud-compass" class="hud-compass">[ U — MERAPI ]</div>
+      <div class="hud">
+        <div class="hud-objective">
+          <p class="meta">${stTitle}${roomCode === 'SOLO' ? '' : `, ruang ${escapeHtml(roomCode)}`}</p>
+          <p id="hud-obj" class="obj"></p>
+          <p id="hud-sub" class="obj-sub"></p>
         </div>
 
-        <div id="hud-alert" class="banner-alert hidden"></div>
+        <canvas id="hud-compass" class="hud-compass" width="720" height="72" aria-hidden="true"></canvas>
+        <div id="hud-alert" class="hud-alert hidden" role="alert"></div>
+
+        <div id="hud-team" class="hud-team"></div>
 
         <div class="hud-center">
           <div class="reticle"></div>
-          <div id="hud-prompt" class="interact-prompt hidden"></div>
-          <div id="hud-hold-wrap" class="hold-bar-wrap hidden">
-            <div id="hud-hold-fill" class="hold-bar-fill"></div>
+          <svg class="hold-ring hidden" id="hud-hold-wrap" viewBox="0 0 48 48"><circle cx="24" cy="24" r="20" /><circle id="hud-hold-fill" cx="24" cy="24" r="20" pathLength="100" /></svg>
+          <div id="hud-prompt" class="hud-prompt hidden"></div>
+        </div>
+
+        <div class="hud-left">
+          <div id="hud-radio" class="radio"></div>
+          <div id="hud-chat-bar" class="chat-bar hidden">
+            <input id="hud-chat-inp" class="field" maxlength="80" placeholder="Pesan radio" autocomplete="off" />
+            <button id="hud-chat-send" class="btn">Kirim</button>
+          </div>
+          <div class="vitals">
+            ${vital('hp', 'Nyawa')}${vital('bat', 'Baterai')}${vital('stab', 'Stabilitas')}${vital('stam', 'Stamina')}
           </div>
         </div>
 
-        <div id="hud-chat-bar" class="chat-input-bar hidden">
-          <input id="hud-chat-inp" class="input-text" style="width:280px;text-transform:none;" maxlength="80" placeholder="Kirim pesan radio..." />
-          <button id="hud-chat-send" class="btn">[KIRIM]</button>
-        </div>
-
-        <div class="hud-bottom">
-          <div>
-            <div id="hud-radio" class="radio-feed"></div>
-            <div class="bars-panel">
-              <div class="stat-row">
-                <span class="stat-label" style="color:var(--crimson)">HP</span>
-                <div class="stat-track"><div id="bar-hp" class="stat-fill" style="background:var(--crimson);width:100%"></div></div>
-                <span id="txt-hp" style="width:36px;text-align:right">100</span>
-              </div>
-              <div class="stat-row">
-                <span class="stat-label" style="color:var(--amber)">BAT</span>
-                <div class="stat-track"><div id="bar-bat" class="stat-fill" style="background:var(--amber);width:100%"></div></div>
-                <span id="txt-bat" style="width:36px;text-align:right">100%</span>
-              </div>
-              <div class="stat-row">
-                <span class="stat-label" style="color:var(--violet)">STAB</span>
-                <div class="stat-track"><div id="bar-stab" class="stat-fill" style="background:var(--violet);width:100%"></div></div>
-                <span id="txt-stab" style="width:36px;text-align:right">100%</span>
-              </div>
-              <div class="stat-row">
-                <span class="stat-label" style="color:var(--emerald)">STAM</span>
-                <div class="stat-track"><div id="bar-stam" class="stat-fill" style="background:var(--emerald);width:100%"></div></div>
-                <span style="width:36px;text-align:right;font-size:10px;">[SHIFT]</span>
-              </div>
-            </div>
-          </div>
-
-          <div>
-            <div id="hud-team" class="teammate-list"></div>
-            <div class="gadget-panel">
-              <div id="hud-role-title" style="color:var(--amber);font-weight:bold;margin-bottom:4px;"></div>
-              <div id="hud-flashlight">[F] SENTER: MENYALA</div>
-              <div id="hud-gadget">[Q] GADGET: SIAP</div>
-              <div id="hud-backup" style="color:#94a3b8;"></div>
-              <div style="font-size:10px;color:#64748b;margin-top:4px;">[V] Ping | [T] Radio | [Tab] Arsip</div>
-            </div>
-          </div>
+        <div class="hud-tools">
+          <div id="hud-gadget" class="tool"></div>
+          <div id="hud-backup" class="tool"></div>
+          <div id="hud-flashlight" class="tool"></div>
         </div>
       </div>
       <div id="modal-slot"></div>
     `;
 
+    const el = (id: string) => document.getElementById(id)!;
     this.hudEls = {
-      obj: document.getElementById('hud-obj')!,
-      sub: document.getElementById('hud-sub')!,
-      compass: document.getElementById('hud-compass')!,
-      alert: document.getElementById('hud-alert')!,
-      prompt: document.getElementById('hud-prompt')!,
-      holdWrap: document.getElementById('hud-hold-wrap')!,
-      holdFill: document.getElementById('hud-hold-fill')!,
-      radio: document.getElementById('hud-radio')!,
-      barHp: document.getElementById('bar-hp')!,
-      txtHp: document.getElementById('txt-hp')!,
-      barBat: document.getElementById('bar-bat')!,
-      txtBat: document.getElementById('txt-bat')!,
-      barStab: document.getElementById('bar-stab')!,
-      txtStab: document.getElementById('txt-stab')!,
-      barStam: document.getElementById('bar-stam')!,
-      team: document.getElementById('hud-team')!,
-      roleTitle: document.getElementById('hud-role-title')!,
-      flashlight: document.getElementById('hud-flashlight')!,
-      gadget: document.getElementById('hud-gadget')!,
-      backup: document.getElementById('hud-backup')!,
-      chatBar: document.getElementById('hud-chat-bar')!,
-      modalSlot: document.getElementById('modal-slot')!
+      obj: el('hud-obj'),
+      sub: el('hud-sub'),
+      compass: el('hud-compass'),
+      alert: el('hud-alert'),
+      prompt: el('hud-prompt'),
+      holdWrap: el('hud-hold-wrap'),
+      holdFill: el('hud-hold-fill'),
+      radio: el('hud-radio'),
+      barHp: el('bar-hp'),
+      txtHp: el('txt-hp'),
+      vitalHp: el('vital-hp'),
+      barBat: el('bar-bat'),
+      txtBat: el('txt-bat'),
+      vitalBat: el('vital-bat'),
+      barStab: el('bar-stab'),
+      txtStab: el('txt-stab'),
+      vitalStab: el('vital-stab'),
+      barStam: el('bar-stam'),
+      vitalStam: el('vital-stam'),
+      team: el('hud-team'),
+      flashlight: el('hud-flashlight'),
+      gadget: el('hud-gadget'),
+      backup: el('hud-backup'),
+      chatBar: el('hud-chat-bar'),
+      modalSlot: el('modal-slot')
     };
 
     const chatInp = document.getElementById('hud-chat-inp') as HTMLInputElement;
@@ -466,19 +500,27 @@ export class GameUI {
   }
 
   pushRadioMessage(sender: string, text: string, isMimic = false, isSystem = false): void {
-    this.radioHistory.push({ sender, text, isMimic, isSystem });
-    if (this.radioHistory.length > 5) this.radioHistory.shift();
+    this.radioHistory.push({ sender, text, isMimic, isSystem, at: performance.now() });
+    if (this.radioHistory.length > 4) this.radioHistory.shift();
     this.renderRadioFeed();
   }
 
+  /** Messages fade out after a while, so the frame clears when nobody is talking. */
   private renderRadioFeed(): void {
     if (!this.hudEls.radio) return;
     this.hudEls.radio.innerHTML = this.radioHistory
       .map((m) => {
         const cls = m.isMimic ? 'mimic' : m.isSystem ? 'system' : '';
-        return `<div class="radio-msg ${cls}"><strong>[${m.sender}]:</strong> ${m.text}</div>`;
+        const age = ((performance.now() - m.at) / 1000).toFixed(1);
+        return `<p class="${cls}" style="animation-delay:-${age}s"><b>${escapeHtml(m.sender)}</b> ${escapeHtml(m.text)}</p>`;
       })
       .join('');
+  }
+
+  private setHtml(name: string, html: string): void {
+    if (this.lastHtml[name] === html) return;
+    this.lastHtml[name] = html;
+    this.hudEls[name].innerHTML = html;
   }
 
   updateHUD(
@@ -491,86 +533,123 @@ export class GameUI {
     holdPct: number
   ): void {
     if (this.activeScreen !== 'hud' || !this.hudEls.obj) return;
+    const e = this.hudEls;
 
-    this.hudEls.obj.textContent = `OBJEKTIF: ${snapshot.objectiveText}`;
-    this.hudEls.sub.textContent = snapshot.subObjectiveText;
+    this.setHtml('obj', escapeHtml(snapshot.objectiveText.replace(/\s*>>\s*$/, '')));
+    this.setHtml('sub', escapeHtml(snapshot.subObjectiveText));
+    this.setHtml('alert', escapeHtml(snapshot.alertBanner));
+    e.alert.classList.toggle('hidden', !snapshot.alertBanner);
 
-    if (snapshot.alertBanner) {
-      this.hudEls.alert.textContent = snapshot.alertBanner;
-      this.hudEls.alert.classList.remove('hidden');
-    } else {
-      this.hudEls.alert.classList.add('hidden');
-    }
+    this.drawCompass(e.compass as HTMLCanvasElement, (-me.yaw * 180) / Math.PI);
 
-    // Compass heading (-Z is North/Merapi)
-    const deg = (((-me.yaw * 180) / Math.PI) % 360 + 360) % 360;
-    const dirs = ['UTARA (MERAPI)', 'TIMUR LAUT', 'TIMUR (LEMBAH)', 'TENGGARA', 'SELATAN (KERATON)', 'BARAT DAYA', 'BARAT (TUGU)', 'BARAT LAUT'];
-    const dirIdx = Math.round(deg / 45) % 8;
-    this.hudEls.compass.textContent = `[ ${dirs[dirIdx]} ]`;
-
-    // Bars
+    // Vitals
     const hp = Math.max(0, Math.round(me.hp));
-    const batPct = Math.round((me.battery / me.maxBattery) * 100);
+    const batPct = Math.min(100, Math.round((me.battery / me.maxBattery) * 100));
     const stab = Math.max(0, Math.round(me.stability));
+    const stam = Math.max(0, Math.min(100, staminaPct));
+    e.barHp.style.transform = `scaleX(${hp / 100})`;
+    e.barBat.style.transform = `scaleX(${batPct / 100})`;
+    e.barStab.style.transform = `scaleX(${stab / 100})`;
+    e.barStam.style.transform = `scaleX(${stam / 100})`;
+    this.setHtml('txtHp', me.downed ? 'Tumbang' : `${hp}`);
+    this.setHtml('txtBat', `${Math.round(me.battery)}`);
+    this.setHtml('txtStab', `${stab}`);
+    e.vitalHp.classList.toggle('low', hp < 38);
+    e.vitalBat.classList.toggle('low', batPct < 25);
+    e.vitalStab.classList.toggle('low', stab < 40);
+    e.vitalStam.classList.toggle('idle', stam > 99);
 
-    this.hudEls.barHp.style.width = `${hp}%`;
-    this.hudEls.txtHp.textContent = me.downed ? 'DOWN!' : `${hp}`;
-    this.hudEls.barBat.style.width = `${Math.min(100, batPct)}%`;
-    this.hudEls.txtBat.textContent = `${Math.round(me.battery)}%`;
-    this.hudEls.barStab.style.width = `${stab}%`;
-    this.hudEls.txtStab.textContent = `${stab}%`;
-    this.hudEls.barStam.style.width = `${Math.max(0, Math.min(100, staminaPct))}%`;
+    this.cracksOverlay.classList.toggle('hidden', !(me.hp < 38 || me.downed));
 
-    if (me.hp < 38 || me.downed) this.cracksOverlay.classList.remove('hidden');
-    else this.cracksOverlay.classList.add('hidden');
-
-    // Prompt & Hold ring
+    // Prompt & hold ring
     if (promptText) {
-      this.hudEls.prompt.textContent = promptText;
-      this.hudEls.prompt.classList.remove('hidden');
-    } else {
-      this.hudEls.prompt.classList.add('hidden');
+      const p = parsePrompt(promptText);
+      this.setHtml(
+        'prompt',
+        `${p.cap ? key(p.cap) : ''}${p.hold ? '<em>Tahan</em>' : ''}${p.locked ? '<em>Terkunci</em>' : ''}<span>${escapeHtml(p.text)}</span>`
+      );
+      e.prompt.classList.toggle('locked', p.locked);
     }
+    e.prompt.classList.toggle('hidden', !promptText);
+    e.holdWrap.classList.toggle('hidden', holdPct <= 0.01);
+    e.holdFill.style.strokeDashoffset = `${100 - Math.min(100, holdPct * 100)}`;
 
-    if (holdPct > 0.01) {
-      this.hudEls.holdWrap.classList.remove('hidden');
-      this.hudEls.holdFill.style.width = `${Math.min(100, holdPct * 100)}%`;
-    } else {
-      this.hudEls.holdWrap.classList.add('hidden');
-    }
-
-    // Teammates widget
+    // Teammates
     const others = snapshot.players.filter((p) => p.id !== me.id);
-    if (others.length === 0) {
-      this.hudEls.team.innerHTML = `<span style="color:#94a3b8">MODE SOLO AKTIF</span>`;
-    } else {
-      this.hudEls.team.innerHTML = others
-        .map((p) => {
-          const st = p.downed ? `<span style="color:var(--crimson)">[TOLONG! ${Math.ceil(p.downedTimer)}s]</span>` : `HP:${Math.round(p.hp)} BAT:${Math.round(p.battery)}%`;
-          return `<div>• <strong style="color:${ROLE_META[p.role].cssColor}">${p.name}</strong> — ${st}</div>`;
-        })
-        .join('');
-    }
+    this.setHtml(
+      'team',
+      others
+        .map(
+          (p) => `
+          <div class="mate ${p.downed ? 'down' : ''}" style="--role:${ROLE_META[p.role].cssColor}">
+            <b>${escapeHtml(p.name)}</b>
+            ${p.downed ? `<span>Butuh bantuan, ${Math.ceil(p.downedTimer)} dtk</span>` : `<div class="track"><i style="transform:scaleX(${Math.round(p.hp) / 100})"></i></div>`}
+          </div>`
+        )
+        .join('')
+    );
 
-    // Gadget readout
+    // Tools
     const meta = ROLE_META[me.role];
-    this.hudEls.roleTitle.textContent = `${meta.codeName} // ${meta.title}`;
-    this.hudEls.flashlight.textContent = `[F] SENTER: ${me.flashlightOn ? 'MENYALA' : 'MATI'}`;
-    this.hudEls.gadget.textContent =
-      gadgetCd > 0 ? `[Q] ${meta.gadgetName}: ${gadgetCd.toFixed(1)}s` : `[Q] ${meta.gadgetName} (-${meta.batteryCost}% BAT)`;
-
+    const tool = (k: string, name: string, state: string) => `<div><b>${name}</b><span>${state}</span></div>${key(k)}`;
+    this.setHtml('gadget', tool('Q', meta.gadgetName, gadgetCd > 0 ? `${gadgetCd.toFixed(1)} dtk` : `Pakai ${meta.batteryCost} baterai`));
+    e.gadget.classList.toggle('wait', gadgetCd > 0 || me.battery < meta.batteryCost);
+    this.setHtml('flashlight', tool('F', 'Senter', me.flashlightOn ? 'Menyala' : 'Mati'));
+    e.flashlight.classList.toggle('wait', !me.flashlightOn);
     if (me.backupTool !== 'none') {
-      const bLabel =
-        me.backupTool === 'mini_emp' ? 'Mini-EMP' : me.backupTool === 'portable_scanner' ? 'Mini-Scanner' : 'Med-Spray';
-      this.hudEls.backup.textContent = backupCd > 0 ? `[R] Backup ${bLabel}: ${backupCd.toFixed(1)}s` : `[R] Backup ${bLabel}: SIAP`;
-    } else {
-      this.hudEls.backup.textContent = '';
+      this.setHtml('backup', tool('R', BACKUP_LABEL[me.backupTool], backupCd > 0 ? `${backupCd.toFixed(1)} dtk` : 'Siap'));
+      e.backup.classList.toggle('wait', backupCd > 0);
     }
+    e.backup.classList.toggle('hidden', me.backupTool === 'none');
 
-    // Live redraw CCTV radar if open!
+    // Live redraw CCTV radar if open
     if (this.activeModal?.kind === 'cctv' && this.cctvCanvas) {
       this.drawCCTVRadar(this.cctvCanvas, snapshot);
     }
+  }
+
+  /** Horizon strip: 120 degrees of bearing with Merapi marked where it actually stands. */
+  private drawCompass(canvas: HTMLCanvasElement, heading: number): void {
+    const ctx = canvas.getContext('2d')!;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    const span = 120;
+    const at = (deg: number): number | null => {
+      const d = ((deg - heading + 540) % 360) - 180;
+      return Math.abs(d) > span / 2 ? null : w / 2 + (d / span) * w;
+    };
+    const fade = (x: number) => Math.min(1, (w / 2 - Math.abs(x - w / 2)) / 110);
+    const names: Record<number, string> = { 0: 'U', 45: 'TL', 90: 'T', 135: 'TG', 180: 'S', 225: 'BD', 270: 'B', 315: 'BL' };
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fbf1e2';
+    ctx.shadowColor = 'rgba(20,12,8,0.7)';
+    ctx.shadowBlur = 8;
+    for (let d = 0; d < 360; d += 15) {
+      const x = at(d);
+      if (x === null) continue;
+      ctx.globalAlpha = Math.max(0, fade(x)) * (names[d] ? 1 : 0.55);
+      if (names[d]) {
+        ctx.font = `${d % 90 === 0 ? 700 : 500} ${d % 90 === 0 ? 28 : 22}px 'Archivo Variable', sans-serif`;
+        ctx.fillText(names[d], x, 52);
+      } else {
+        ctx.fillRect(x - 1, 34, 2, 14);
+      }
+    }
+    const mx = this.merapiVisible ? at((this.merapiDeg + 360) % 360) : null;
+    if (mx !== null) {
+      ctx.globalAlpha = Math.max(0, fade(mx));
+      ctx.fillStyle = '#ffb066';
+      ctx.beginPath();
+      ctx.moveTo(mx - 20, 24);
+      ctx.quadraticCurveTo(mx - 6, 20, mx - 3, 6);
+      ctx.lineTo(mx + 3, 6);
+      ctx.quadraticCurveTo(mx + 6, 20, mx + 20, 24);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#ffb066';
+    ctx.fillRect(w / 2 - 1.5, 60, 3, 12);
   }
 
   // ==========================================================================
@@ -590,54 +669,34 @@ export class GameUI {
     this.activeModal = { kind, targetId: opts.targetId, logId: opts.logId };
     this.cctvCanvas = null;
 
+    const sheet = (title: string, sub: string, body: string, cls = '') => `
+      <div class="modal">
+        <section class="sheet ${cls}" role="dialog" aria-label="${title}">
+          <header class="sheet-head">
+            <div><h2>${title}</h2>${sub ? `<p class="meta">${sub}</p>` : ''}</div>
+            <button id="modal-close" class="btn">Tutup ${key('Esc')}</button>
+          </header>
+          <div class="sheet-body">${body}</div>
+        </section>
+      </div>`;
+
     if (kind === 'single_log' && opts.logId) {
       const entry = LORE_LOGS.find((l) => l.id === opts.logId)!;
-      this.hudEls.modalSlot.innerHTML = `
-        <div class="modal-overlay">
-          <div class="crt-panel" style="max-width:600px;">
-            <div style="color:var(--amber);font-size:15px;font-weight:bold;">${entry.title}</div>
-            <div style="color:#94a3b8;font-size:11.5px;margin:4px 0 12px;">${entry.authorDate}</div>
-            <div style="color:#e2f8ff;font-size:13.5px;line-height:1.6;">${entry.content}</div>
-            <div style="text-align:right;margin-top:18px;">
-              <button id="modal-close" class="btn amber">[ TUTUP (ESC) ]</button>
-            </div>
-          </div>
-        </div>
-      `;
+      this.hudEls.modalSlot.innerHTML = sheet(entry.title, entry.authorDate, `<p>${entry.content}</p>`, 'paper');
     } else if (kind === 'archive') {
-      const list = LORE_LOGS.map((l) => {
-        const ok = opts.collectedLogs.includes(l.id);
-        return `<div class="box-section" style="margin-bottom:6px;opacity:${ok ? '1' : '0.45'}">
-          <div style="color:var(--amber);font-size:12px;font-weight:bold;">${ok ? l.title : `LOG #0${l.id} (Stage ${l.stage} — Belum Ditemukan)`}</div>
-          ${ok ? `<div style="font-size:12px;color:#d6fffb;margin-top:4px;">${l.content}</div>` : ''}
-        </div>`;
-      }).join('');
-      this.hudEls.modalSlot.innerHTML = `
-        <div class="modal-overlay">
-          <div class="crt-panel" style="max-width:740px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-              <div style="color:var(--cyan);font-weight:bold;">ARSIP DOKUMEN UGM (${opts.collectedLogs.length}/10)</div>
-              <button id="modal-close" class="btn amber">[ TUTUP (ESC) ]</button>
-            </div>
-            <div style="max-height:60vh;overflow-y:auto;">${list}</div>
-          </div>
-        </div>
-      `;
+      this.hudEls.modalSlot.innerHTML = sheet('Arsip UGM', `${opts.collectedLogs.length} dari 10 dokumen ditemukan`, this.archiveList(opts.collectedLogs));
     } else if (kind === 'crate') {
-      this.hudEls.modalSlot.innerHTML = `
-        <div class="modal-overlay">
-          <div class="crt-panel" style="max-width:520px;">
-            <div class="box-title">PETI PERALATAN CADANGAN (TIM 1–3 PEMAIN)</div>
-            <p style="font-size:12px;color:#cbd5e1;">Pilih 1 alat cadangan untuk tombol <strong>[R]</strong>:</p>
-            <div style="display:flex;flex-direction:column;gap:8px;">
-              <button class="btn" data-tool="portable_scanner">[ MINI CHRONO-SCANNER ] — Radar komponen & monster jarak dekat</button>
-              <button class="btn" data-tool="mini_emp">[ MINI FLASH-EMP ] — Kejutkan monster jarak 6.5m</button>
-              <button class="btn" data-tool="med_spray">[ MED-SPRAY DARURAT ] — Pulihkan +28 HP & tahan spora</button>
-              <button id="modal-close" class="btn crimson">[ TUTUP ]</button>
-            </div>
-          </div>
-        </div>
-      `;
+      const tools: [BackupToolType, string][] = [
+        ['portable_scanner', 'Menandai komponen dan monster di dekatmu'],
+        ['mini_emp', 'Mengejutkan monster dalam jarak 6,5 m'],
+        ['med_spray', 'Memulihkan 28 nyawa dan menahan spora']
+      ];
+      this.hudEls.modalSlot.innerHTML = sheet(
+        'Peti darurat',
+        `Pilih satu alat untuk tombol ${key('R')}`,
+        `<div class="choices">${tools.map(([id, d]) => `<button class="choice" data-tool="${id}" aria-pressed="${opts.me.backupTool === id}"><b>${BACKUP_LABEL[id]}</b><span>${d}</span></button>`).join('')}</div>`,
+        'narrow'
+      );
       this.hudEls.modalSlot.querySelectorAll('[data-tool]').forEach((b) => {
         b.addEventListener('click', () => {
           this.cb.onSelectBackupTool((b as HTMLElement).dataset.tool as BackupToolType);
@@ -646,71 +705,64 @@ export class GameUI {
       });
     } else if (kind === 'reagent') {
       const isArchivist = opts.me.role === 'archivist';
-      this.hudEls.modalSlot.innerHTML = `
-        <div class="modal-overlay">
-          <div class="crt-panel" style="max-width:540px;">
-            <div class="box-title">MEJA SINTESIS ISOTOP CRYO BIO-COOLANT</div>
-            <p style="font-size:12px;color:#cbd5e1;">Masukkan 3 urutan reagen sesuai papan tulis Kubah Biologi:</p>
-            ${isArchivist ? `<div style="color:var(--amber);font-size:11.5px;margin-bottom:8px;">[HOLO-DECODER ARCHIVIST]: Urutan terdeteksi -> SIAN - SULFUR - UNGU</div>` : ''}
-            <div id="reagent-seq" style="padding:8px;border:1px solid var(--cyan);margin-bottom:10px;min-height:34px;color:var(--amber);">PILIHAN: (Kosong)</div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px;">
-              <button class="btn" data-rg="CYAN">[ + SIAN-LUMUT ]</button>
-              <button class="btn amber" data-rg="SULFUR">[ + SULFUR-MERAPI ]</button>
-              <button class="btn" style="border-color:var(--violet);color:var(--violet);" data-rg="VIOLET">[ + ISOTOP-UNGU ]</button>
-              <button id="rg-reset" class="btn crimson">[ RESET ]</button>
-            </div>
-            <div style="display:flex;justify-content:space-between;">
-              <button id="modal-close" class="btn">[ BATAL (ESC) ]</button>
-              <button id="rg-submit" class="btn amber">[ SINTESIS SEKARANG ]</button>
-            </div>
-          </div>
+      this.hudEls.modalSlot.innerHTML = sheet(
+        'Meja sintesis bio-coolant',
+        'Urutan tiga reagen tertulis di papan tulis dekat rumah kaca',
+        `${isArchivist ? `<p class="notice">Holo-Decoder membaca urutannya: Sian, Sulfur, Ungu.</p>` : ''}
+        <ol id="reagent-seq" class="slots"><li></li><li></li><li></li></ol>
+        <div class="reagents">
+          ${Object.entries(REAGENT_LABEL).map(([id, label]) => `<button class="reagent ${id.toLowerCase()}" data-rg="${id}"><i></i>${label}</button>`).join('')}
         </div>
-      `;
+        <div class="field-row end">
+          <button id="rg-reset" class="btn quiet">Kosongkan</button>
+          <button id="rg-submit" class="btn primary">Sintesis</button>
+        </div>`,
+        'narrow'
+      );
       const picked: string[] = [];
-      const seqEl = document.getElementById('reagent-seq')!;
+      const slots = document.querySelectorAll<HTMLElement>('#reagent-seq li');
+      const redraw = () =>
+        slots.forEach((li, i) => {
+          li.className = picked[i] ? picked[i].toLowerCase() : '';
+          li.textContent = picked[i] ? REAGENT_LABEL[picked[i]] : '';
+        });
       this.hudEls.modalSlot.querySelectorAll('[data-rg]').forEach((b) => {
         b.addEventListener('click', () => {
           if (picked.length < 3) {
             picked.push((b as HTMLElement).dataset.rg!);
-            seqEl.textContent = `PILIHAN: ${picked.join(' -> ')}`;
+            redraw();
           }
         });
       });
       document.getElementById('rg-reset')!.addEventListener('click', () => {
         picked.length = 0;
-        seqEl.textContent = 'PILIHAN: (Kosong)';
+        redraw();
       });
       document.getElementById('rg-submit')!.addEventListener('click', () => {
         this.cb.onModalSubmit(opts.targetId!, picked.join('-'));
         this.closeModal();
       });
     } else if (kind === 'cctv') {
-      const f = opts.snapshot.flags;
-      this.hudEls.modalSlot.innerHTML = `
-        <div class="modal-overlay">
-          <div class="crt-panel" style="max-width:560px;border-color:var(--emerald);">
-            <div class="box-title" style="color:var(--emerald);">MONITOR RADAR CCTV BAWAH TANAH FMIPA–TEKNIK</div>
-            <canvas id="cctv-radar" class="cctv-canvas" width="280" height="240"></canvas>
-            <div style="font-size:11px;color:#94a3b8;text-align:center;margin-bottom:10px;">
-              Titik Biru = Ilmuwan | Titik Merah = Anomali Chrono-Stalker
-            </div>
-            <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-bottom:12px;">
-              <button class="btn" data-door="TOGGLE_A">[ SEKAT A (BARAT): ${f.doorA_open ? 'TERBUKA' : 'TERKUNCI'} ]</button>
-              <button class="btn" data-door="TOGGLE_B">[ SEKAT B (TIMUR): ${f.doorB_open ? 'TERBUKA' : 'TERKUNCI'} ]</button>
-              <button class="btn" data-door="TOGGLE_C">[ SEKAT C (UTARA): ${f.doorC_open ? 'TERBUKA' : 'TERKUNCI'} ]</button>
-            </div>
-            <div style="text-align:right;">
-              <button id="modal-close" class="btn amber">[ TUTUP MONITOR (ESC) ]</button>
-            </div>
-          </div>
-        </div>
-      `;
+      // The host keeps flags fresh through snapshots; read the latest one, not the one from opening time.
+      const f = this.latestFlags ?? opts.snapshot.flags;
+      const door = (id: string, name: string, side: string) => {
+        const open = Boolean(f[`door${id}_open`]);
+        return `<button class="door ${open ? 'open' : ''}" data-door="TOGGLE_${id}" aria-pressed="${open}"><b>${name}</b><span>${side}</span><em>${open ? 'Terbuka' : 'Terkunci'}</em></button>`;
+      };
+      this.hudEls.modalSlot.innerHTML = sheet(
+        'Ruang kontrol CCTV',
+        '<span class="legend crew">Kru</span><span class="legend threat">Anomali</span>',
+        `<div class="cctv">
+          <canvas id="cctv-radar" width="560" height="480"></canvas>
+          <div class="doors">${door('A', 'Sekat A', 'Sayap Teknik, barat')}${door('B', 'Sekat B', 'Lab Kuantum, timur')}${door('C', 'Sekat C', 'Jalan keluar, utara')}</div>
+        </div>`,
+        'wide'
+      );
       this.cctvCanvas = document.getElementById('cctv-radar') as HTMLCanvasElement;
       this.drawCCTVRadar(this.cctvCanvas, opts.snapshot);
       this.hudEls.modalSlot.querySelectorAll('[data-door]').forEach((btn) => {
         btn.addEventListener('click', () => {
-          const cmd = (btn as HTMLElement).dataset.door!;
-          this.cb.onModalSubmit(opts.targetId!, cmd);
+          this.cb.onModalSubmit(opts.targetId!, (btn as HTMLElement).dataset.door!);
           setTimeout(() => {
             if (this.activeModal?.kind === 'cctv') {
               this.openModal('cctv', opts);
@@ -721,34 +773,23 @@ export class GameUI {
     } else if (kind === 'ending') {
       const logsCount = opts.collectedLogs.length;
       const hintReady = logsCount >= 8 || opts.me.role === 'archivist';
-      this.hudEls.modalSlot.innerHTML = `
-        <div class="modal-overlay">
-          <div class="crt-panel" style="max-width:640px;border-color:var(--amber);">
-            <div class="title-glitch" style="font-size:20px;">KONSOL INTI PORTAL MK-IV // DAYA 100%</div>
-            <p style="font-size:12.5px;color:#e2f8ff;">Gelombang Merapi mencapai puncak! Tentukan protokol akhir tim ilmuwan:</p>
-            <div style="display:flex;flex-direction:column;gap:10px;margin:14px 0;">
-              <button id="end-a" class="btn">[ OPSI A ] KUNCI KOORDINAT 2345 — EVAKUASI KRU SEKARANG</button>
-              <button id="end-b" class="btn crimson">[ OPSI B ] BALIKKAN POLARITAS — SEGEL RETAKAN UGM (PENGORBANAN KRU)</button>
-              <div class="box-section" style="border-color:var(--amber);">
-                <div style="font-size:12px;color:var(--amber);font-weight:bold;margin-bottom:6px;">
-                  [ OPSI C — PROTOKOL HARMONIK SUMBU FILOSOFIS ] (${logsCount}/10 Arsip Ditemukan)
-                </div>
-                <div style="font-size:11px;color:#cbd5e1;margin-bottom:8px;">
-                  ${hintReady ? 'Petunjuk Prasasti Tugu Terbaca: Masukkan 5 digit kode harmonik sumbu (2-3-4-5-0)!' : 'Masukkan 5 digit Kode Harmonik dari Prasasti Dasar Tugu Jogja (Log #10):'}
-                </div>
-                <div style="display:flex;gap:8px;">
-                  <input id="inp-harmonic" class="input-text" maxlength="5" placeholder="5 DIGIT KODE" style="width:170px;" />
-                  <button id="end-c" class="btn amber">[ AKTIFKAN HARMONI ]</button>
-                </div>
-                <div id="end-c-err" style="color:var(--crimson);font-size:11px;margin-top:4px;"></div>
-              </div>
+      this.hudEls.modalSlot.innerHTML = sheet(
+        'Daya portal penuh',
+        'Merapi di puncak letusan. Pilihan ini menentukan nasib kedua zaman.',
+        `<div class="choices">
+          <button id="end-a" class="choice"><b>Pulang ke 2345</b><span>Kunci koordinat dan evakuasi seluruh kru sekarang.</span></button>
+          <button id="end-b" class="choice"><b>Segel retakan dari sini</b><span>Balikkan polaritas. Yogyakarta selamat, tetapi kalian tertinggal.</span></button>
+          <form id="end-c-form" class="choice as-form">
+            <b>Selaraskan sumbu filosofis</b>
+            <span>${hintReady ? 'Prasasti Tugu terbaca: 2, 3, 4, 5, lalu kembali ke 0.' : 'Butuh lima angka harmonik dari prasasti di dasar Tugu Jogja.'} ${logsCount} dari 10 dokumen ditemukan.</span>
+            <div class="field-row">
+              <input id="inp-harmonic" class="field code" maxlength="5" inputmode="numeric" placeholder="00000" aria-label="Kode harmonik lima angka" autocomplete="off" />
+              <button id="end-c" class="btn" type="submit">Aktifkan</button>
             </div>
-            <div style="text-align:right;">
-              <button id="modal-close" class="btn">[ KEMBALI KE PERTAHANAN ]</button>
-            </div>
-          </div>
-        </div>
-      `;
+            <p id="end-c-err" class="error" role="alert"></p>
+          </form>
+        </div>`
+      );
       document.getElementById('end-a')!.addEventListener('click', () => {
         this.cb.onModalSubmit(opts.targetId!, 'ENDING_A');
         this.closeModal();
@@ -757,13 +798,14 @@ export class GameUI {
         this.cb.onModalSubmit(opts.targetId!, 'ENDING_B');
         this.closeModal();
       });
-      document.getElementById('end-c')!.addEventListener('click', () => {
+      document.getElementById('end-c-form')!.addEventListener('submit', (e) => {
+        e.preventDefault();
         const code = (document.getElementById('inp-harmonic') as HTMLInputElement).value.trim();
         if (code === '23450') {
           this.cb.onModalSubmit(opts.targetId!, '23450');
           this.closeModal();
         } else {
-          document.getElementById('end-c-err')!.textContent = 'Kode Harmonik tidak valid! Cek Arsip Log #10 Tugu Jogja.';
+          document.getElementById('end-c-err')!.textContent = 'Kode tidak cocok. Baca lagi arsip Prasasti Harmonik.';
         }
       });
     }
@@ -780,53 +822,60 @@ export class GameUI {
     this.cb.onCloseModal();
   }
 
+  /** Floor plan of the basement, drawn from the same wall layout the stage uses. */
   private drawCCTVRadar(canvas: HTMLCanvasElement, snap: WorldSnapshot): void {
+    this.latestFlags = snap.flags;
     const ctx = canvas.getContext('2d')!;
     const w = canvas.width;
     const h = canvas.height;
-    ctx.fillStyle = '#021208';
+    const px = (wx: number) => w / 2 + (wx / 43) * (w / 2 - 14);
+    const py = (wz: number) => h / 2 + (wz / 43) * (h / 2 - 14);
+    const rect = (cx: number, cz: number, sx: number, sz: number) =>
+      ctx.fillRect(px(cx - sx / 2), py(cz - sz / 2), px(cx + sx / 2) - px(cx - sx / 2), py(cz + sz / 2) - py(cz - sz / 2));
+
+    ctx.fillStyle = '#1b1613';
     ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#2a221d';
+    rect(0, 0, 84, 84);
 
-    // Radar grid
-    ctx.strokeStyle = 'rgba(52, 245, 132, 0.16)';
-    ctx.lineWidth = 1;
-    for (let x = 0; x < w; x += 28) {
-      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+    ctx.fillStyle = '#8f7c68';
+    for (const [cx, cz, sx, sz] of [[-9, 0, 1.4, 16], [9, 0, 1.4, 16], [0, -8, 18, 1.4], [-25, -8, 18, 1.4], [-18, 14, 1.4, 22], [25, 8, 18, 1.4], [18, -14, 1.4, 22]]) rect(cx, cz, sx, sz);
+
+    ctx.font = "600 17px 'Archivo Variable', sans-serif";
+    ctx.textAlign = 'center';
+    for (const [id, cx, cz, sx] of [['A', -12.6, -8, 7.2], ['B', 12.6, 8, 7.2], ['C', 0, -26, 8.5]] as const) {
+      const open = Boolean(snap.flags[`door${id}_open`]);
+      ctx.fillStyle = open ? 'rgba(155,224,138,0.35)' : '#e8a24a';
+      rect(cx, cz, sx, 1.6);
+      ctx.fillStyle = open ? '#9be08a' : '#ffcf8f';
+      ctx.fillText(id, px(cx), py(cz) - 11);
     }
-    for (let y = 0; y < h; y += 24) {
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
-    }
 
-    const toPx = (wx: number, wz: number): [number, number] => [
-      w / 2 + (wx / 42) * (w / 2 - 12),
-      h / 2 + (wz / 42) * (h / 2 - 12)
-    ];
+    ctx.fillStyle = 'rgba(243,230,212,0.62)';
+    ctx.font = "500 15px 'Archivo Variable', sans-serif";
+    ctx.fillText('Keluar', px(0), py(-37));
+    ctx.fillText('Teknik', px(-30), py(-27));
+    ctx.fillText('Lab Kuantum', px(30), py(-27));
+    ctx.fillText('CCTV', px(0), py(1));
 
-    // Labels for Wings
-    ctx.fillStyle = '#34f584';
-    ctx.font = '10px Consolas, monospace';
-    ctx.fillText('UTARA (KELUAR - SEKAT C)', 76, 16);
-    ctx.fillText('TEKNIK (A)', 10, 95);
-    ctx.fillText('KUANTUM (B)', 198, 160);
-    ctx.fillText('CCTV', 126, 124);
-
-    // Players
     for (const p of snap.players) {
-      const [px, py] = toPx(p.x, p.z);
-      ctx.fillStyle = '#38f8e8';
+      ctx.fillStyle = ROLE_META[p.role].cssColor;
       ctx.beginPath();
-      ctx.arc(px, py, 4, 0, Math.PI * 2);
+      ctx.arc(px(p.x), py(p.z), 7, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Monsters (pulsing red blips)
-    const blink = Math.sin(performance.now() * 0.008) > -0.3;
-    if (blink) {
-      for (const m of snap.monsters as MonsterNetState[]) {
-        const [mx, my] = toPx(m.x, m.z);
-        ctx.fillStyle = '#ff2a4b';
-        ctx.fillRect(mx - 4, my - 4, 8, 8);
-      }
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() * 0.005);
+    for (const m of snap.monsters as MonsterNetState[]) {
+      ctx.fillStyle = '#ff5a3c';
+      ctx.beginPath();
+      ctx.arc(px(m.x), py(m.z), 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = `rgba(255,90,60,${0.7 * (1 - pulse)})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(px(m.x), py(m.z), 8 + pulse * 14, 0, Math.PI * 2);
+      ctx.stroke();
     }
   }
 }
