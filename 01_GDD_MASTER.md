@@ -1,7 +1,7 @@
 # GAME DESIGN DOCUMENT (GDD)
 
 > **Catatan arah visual:** gaya retro PS1 dan UI terminal neon di dokumen ini sudah diganti dengan gaya sinematik "Senja Merapi". Lihat `README.md` dan `src/render/`. Aturan gameplay, cerita, dan jaringan tetap berlaku.
-# **ZERO-POINT: BULAKSUMUR 2345**
+# **LOST SCIENTIST: BULAKSUMUR 2345**
 *Co-op 3D First-Person Retro PS1 Sci-Fi Horror-Adventure (2–5 Players)*
 
 ---
@@ -10,7 +10,7 @@
 
 | Atribut | Spesifikasi |
 | :--- | :--- |
-| **Judul Game** | **ZERO-POINT: BULAKSUMUR 2345** *(Subjudul: Insiden Portal UGM)* |
+| **Judul Game** | **LOST SCIENTIST: BULAKSUMUR 2345** *(Subjudul: Insiden Portal UGM)* |
 | **Genre** | Co-op Sci-Fi Thriller / Psychological & Survival Horror / Puzzle Adventure |
 | **Jumlah Pemain** | **2–5 Pemain Online Co-op** *(dengan dukungan 1 Pemain / Solo Debug Mode)* |
 | **Perspektif & Visual** | **3D First-Person**, Estetika **Retro PS1 / Low-Poly** (320x240 / 480x270 upscaled, vertex snapping, Bayer dithering, volumetric cone flashlight, kabut abu tebal) |

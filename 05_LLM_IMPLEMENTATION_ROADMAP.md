@@ -1,7 +1,7 @@
 # LLM IMPLEMENTATION ROADMAP & PROMPT PLAYBOOK
 
 > **Catatan arah visual:** gaya retro PS1 dan UI terminal neon di dokumen ini sudah diganti dengan gaya sinematik "Senja Merapi". Lihat `README.md` dan `src/render/`. Aturan gameplay, cerita, dan jaringan tetap berlaku.
-# **ZERO-POINT: BULAKSUMUR 2345**
+# **LOST SCIENTIST: BULAKSUMUR 2345**
 
 Dokumen ini adalah panduan eksekusi langkah-demi-langkah untuk **Coding LLM / AI Coding Agent** (seperti Antigravity, Claude Code, Cursor, atau Codex) agar dapat membangun seluruh proyek game dari nol hingga siap di-deploy ke **Vercel** tanpa *placeholder*, tanpa *missing assets*, dan tanpa *bug* sinkronisasi PeerJS.
 
@@ -23,7 +23,7 @@ Dokumen ini adalah panduan eksekusi langkah-demi-langkah untuk **Coding LLM / AI
 ## 2. Struktur Direktori Proyek yang Direkomendasikan
 
 ```text
-zero-point-jogja/
+lost-scientist/
 ├── index.html
 ├── package.json
 ├── tsconfig.json
@@ -124,7 +124,7 @@ Baca seluruh 5 dokumen spesifikasi di workspace ini secara menyeluruh:
 4. 04_UI_UX_AND_AUDIO_SPEC.md
 5. 05_LLM_IMPLEMENTATION_ROADMAP.md
 
-Tugasmu adalah mengimplementasikan game web 3D First-Person Retro PS1 Co-op (2-5 Pemain) "ZERO-POINT: BULAKSUMUR 2345" menggunakan Vite + TypeScript + Three.js + PeerJS yang siap di-deploy statis ke Vercel.
+Tugasmu adalah mengimplementasikan game web 3D First-Person Retro PS1 Co-op (2-5 Pemain) "LOST SCIENTIST: BULAKSUMUR 2345" menggunakan Vite + TypeScript + Three.js + PeerJS yang siap di-deploy statis ke Vercel.
 
 Ikuti seluruh arsitektur dan aturan di 05_LLM_IMPLEMENTATION_ROADMAP.md secara ketat:
 - Gunakan 100% Procedural Low-Poly Meshes, Procedural 64x64 Canvas Textures, dan Web Audio API Procedural Synth (termasuk ambience Pelog Gamelan terdistorsi) — JANGAN gunakan aset eksternal .glb/.png/.mp3 yang tidak ada.

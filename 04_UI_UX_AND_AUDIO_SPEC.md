@@ -1,5 +1,5 @@
 # UI/UX VISOR SPECIFICATION & PROCEDURAL AUDIO DESIGN
-# **ZERO-POINT: BULAKSUMUR 2345**
+# **LOST SCIENTIST: BULAKSUMUR 2345**
 
 Dokumen ini mendefinisikan antarmuka pengguna (*Helmet Visor HUD*, Lobby Multipemain, Modal Puzzle, CCTV) serta resep sintetis **Web Audio API** agar game memiliki atmosfer suara horor kelas atas tanpa satu pun file audio eksternal.
 
@@ -22,7 +22,7 @@ Dokumen ini mendefinisikan antarmuka pengguna (*Helmet Visor HUD*, Lobby Multipe
 ### 2.1 Main Menu
 * **Latar Belakang 3D Live:** Kamera berputar sangat lambat menyorot siluet low-poly **Gedung GSP & Tugu Jogja** di tengah hujan abu gelap dan petir ungu samar.
 * **Elemen Menu:**
-  * Judul Glitch: **`ZERO-POINT // BULAKSUMUR 2345`**
+  * Judul Glitch: **`LOST SCIENTIST // BULAKSUMUR 2345`**
   * Input Nama Ilmuwan (default acak misal `DR. ARIS`, disimpan di `localStorage`).
   * Tombol Utama:
     1. `[ BUAT EKSPEDISI (HOST 2-5 PEMAIN) ]`

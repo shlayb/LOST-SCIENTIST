@@ -1,7 +1,7 @@
 # TECHNICAL ARCHITECTURE & ENGINEERING SPECIFICATION (TDD)
 
 > **Catatan arah visual:** gaya retro PS1 dan UI terminal neon di dokumen ini sudah diganti dengan gaya sinematik "Senja Merapi". Lihat `README.md` dan `src/render/`. Aturan gameplay, cerita, dan jaringan tetap berlaku.
-# **ZERO-POINT: BULAKSUMUR 2345**
+# **LOST SCIENTIST: BULAKSUMUR 2345**
 *Three.js Retro PS1 Pipeline + PeerJS P2P Multiplayer + Vercel Static Deployment*
 
 Dokumen ini dirancang khusus sebagai acuan teknis presisi tinggi untuk **Coding LLM**. Seluruh formula shader, protokol paket PeerJS, sistem tabrakan fisik, dan generator geometri prosedural dijabarkan secara eksplisit agar game dapat langsung dikompilasi dan dimainkan di browser tanpa *missing assets* atau *broken netcode*.

@@ -1,5 +1,5 @@
 # STORY BIBLE, LORE & 5-STAGE LEVEL DESIGN
-# **ZERO-POINT: BULAKSUMUR 2345**
+# **LOST SCIENTIST: BULAKSUMUR 2345**
 
 Dokumen ini berisi alur cerita lengkap, kronologi *plot twist*, naskah prolog/epilog, seluruh teks dokumen koleksi (*lore logs*), serta spesifikasi tata ruang 3D (*level blockout blueprints*) untuk ke-5 Stage agar LLM dapat membangun geometri dunia Three.js secara akurat dan atmosferik.
 

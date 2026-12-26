@@ -101,7 +101,7 @@ export class GameUI {
     this.root.innerHTML = `
       <main class="screen title-screen">
         <header class="title-block">
-          <h1 class="game-title">Zero<br />Point</h1>
+          <h1 class="game-title">Lost<br />Scientist</h1>
           <p class="game-sub">Bulaksumur 2345</p>
         </header>
 

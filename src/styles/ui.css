@@ -123,7 +123,7 @@ kbd {
   background: linear-gradient(90deg, rgba(26, 17, 14, 0.8) 0%, rgba(26, 17, 14, 0.52) 26%, transparent 52%);
 }
 .game-title {
-  font-size: clamp(56px, 12.6vh, 128px);
+  font-size: min(clamp(56px, 12.6vh, 128px), 16vw);
   font-weight: 800;
   font-stretch: 125%;
   line-height: 0.84;
