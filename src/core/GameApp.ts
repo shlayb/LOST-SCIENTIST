@@ -10,6 +10,7 @@ import {
   LobbyPlayerInfo,
   MonsterNetState,
   NetMessage,
+  PingKind,
   PingMarker,
   PlayerNetState,
   ROLE_META,
@@ -34,7 +35,7 @@ import { addItem, canTake, cloneInventory, emptyInventory, Inventory, INVENTORY_
 import { renderArt } from '../render/Icons';
 import { animatePickup, buildItemModel, buildPickup, CarryId } from '../render/ItemModels';
 import { USE_TIMING, ViewModel } from '../render/ViewModel';
-import { TRACK, TrackTarget, trackTargets } from '../items/Tracking';
+import { MONSTER_NAME, TRACK, TrackTarget, trackTargets } from '../items/Tracking';
 import { TrackFx } from '../render/TrackFx';
 import { buildDeployVisual } from '../render/Deployables';
 import { createGhostMaterial, createGlowMaterial, GhostMaterial } from '../render/SurfaceMaterial';
@@ -56,6 +57,7 @@ const BEACON_MONSTER = createGlowMaterial(0xff5038, 2.8, { depthTest: false, tra
 const GRAVITY = 15.5;
 const JUMP_SPEED = 5.5;
 const REWIND_SECONDS = 4;
+const PING_CSS: Record<PingKind, string> = { go: '#fbf1e2', item: '#a6e07c', mission: '#ffb066', danger: '#ff5a45' };
 
 interface HostProjectile extends ProjectileState {
   vx: number;
@@ -169,6 +171,10 @@ export class GameApp {
   private transientSpheres: { mesh: THREE.Mesh; life: number; maxLife: number }[] = [];
 
   private lastFrameTime = performance.now();
+  private lastPing = 0;
+  private rtt = 0;
+  private rttClock = 0;
+  private fps = 60;
 
   constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement, markersLayer: HTMLElement, cracksEl: HTMLElement) {
     this.save = SaveManager.load();
@@ -626,10 +632,24 @@ export class GameApp {
         }
 
         case 'PING_WORLD': {
-          this.addPingMarker(msg.senderName, msg.x, msg.y, msg.z, msg.label);
+          this.addPingMarker(msg);
           if (this.peer.mode === 'host' && senderId !== this.peer.localId) {
             this.peer.broadcastFromHost(msg);
           }
+          break;
+        }
+
+        case 'NET_PING': {
+          if (this.peer.mode !== 'host') return;
+          const p = this.hostPlayers.get(senderId);
+          if (p) p.ping = Math.round(msg.rtt);
+          this.peer.sendToClient(senderId, { type: 'NET_PONG', t: msg.t });
+          break;
+        }
+
+        case 'NET_PONG': {
+          const rtt = performance.now() - msg.t;
+          this.rtt = this.rtt > 0 ? this.rtt * 0.7 + rtt * 0.3 : rtt;
           break;
         }
 
@@ -703,7 +723,8 @@ export class GameApp {
       held: null,
       cloak: 0,
       shield: 0,
-      haste: 0
+      haste: 0,
+      ping: id === this.peer.localId ? -1 : 0
     };
   }
 
@@ -948,7 +969,7 @@ export class GameApp {
           .map((p) => ({ x: p.x, z: p.z, yaw: p.yaw, color: ROLE_META[p.role].cssColor, name: p.name, downed: p.downed })),
         targets: [...seen.values()],
         nearby,
-        pings: this.pingMarkers.map((p) => ({ x: p.x, z: p.z })),
+        pings: this.pingMarkers.map((p) => ({ x: p.x, z: p.z, css: PING_CSS[p.kind] })),
         path: this.trackPath
       },
       timeSec,
@@ -1310,17 +1331,74 @@ export class GameApp {
     this.transientSpheres.push({ mesh, life: maxLife, maxLife });
   }
 
-  private addPingMarker(senderName: string, x: number, y: number, z: number, label: string): void {
-    this.audio.playPingBeep(false);
+  private addPingMarker(p: { senderName: string; x: number; y: number; z: number; label: string; kind: PingKind }): void {
+    this.audio.playPingBeep(p.kind === 'danger');
+    // One marker per person: a new ping moves the old one
+    this.pingMarkers = this.pingMarkers.filter((m) => m.senderName !== p.senderName);
     this.pingMarkers.push({
       id: `${Date.now()}-${Math.random()}`,
-      senderName,
-      x,
-      y,
-      z,
-      label,
-      expiresAt: performance.now() + 5500
+      senderName: p.senderName,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      label: p.label,
+      kind: p.kind,
+      expiresAt: performance.now() + 8000
     });
+  }
+
+  /** Marks whatever the crosshair is on: a monster, an item, a mission point, or the spot itself. */
+  private pingAtAim(me: PlayerNetState): void {
+    if (performance.now() - this.lastPing < 400) return;
+    this.lastPing = performance.now();
+    const eye = this.view.camera.position;
+    const dir = this.aimDir();
+    const snap = this.latestSnapshot;
+    let best: { x: number; y: number; z: number; label: string; kind: PingKind } | null = null;
+    let bestAim = 0;
+    const consider = (x: number, y: number, z: number, label: string, kind: PingKind) => {
+      const dx = x - eye.x;
+      const dy = y - eye.y;
+      const dz = z - eye.z;
+      const d = Math.hypot(dx, dy, dz);
+      if (d < 0.5 || d > 60) return;
+      const aim = (dx * dir.x + dy * dir.y + dz * dir.z) / d;
+      // Roughly a 0.9 m tolerance, widened a little up close
+      if (aim < Math.cos(Math.min(0.3, 0.9 / d + 0.015)) || aim <= bestAim) return;
+      if (!this.physics.hasLineOfSight(eye.x, eye.y, eye.z, x, y, z)) return;
+      bestAim = aim;
+      best = { x, y, z, label, kind };
+    };
+    for (const m of snap.monsters) consider(m.x, m.y + 1.2, m.z, `Awas, ${MONSTER_NAME[m.type]}!`, 'danger');
+    for (const i of this.activeStage?.interactables ?? []) {
+      if (i.pickup) {
+        if (!snap.flags[i.id]) consider(i.x, i.y, i.z, ITEMS[i.pickup].name, 'item');
+      } else if (i.logId) {
+        if (!snap.flags[`log_${i.logId}_read`]) consider(i.x, i.y, i.z, 'Dokumen', 'item');
+      } else if (i.getPrompt(snap.flags, me)) {
+        consider(i.x, i.y, i.z, i.id === 'supply_crate' ? 'Peti darurat' : 'Kerjakan ini', i.id === 'supply_crate' ? 'item' : 'mission');
+      }
+    }
+    for (const d of snap.drops) consider(d.x, d.y + 0.5, d.z, ITEMS[d.item].name, 'item');
+
+    if (!best) {
+      // Walk the ray until it meets a wall or the ground
+      let x = eye.x;
+      let y = eye.y;
+      let z = eye.z;
+      for (let i = 0; i < 180; i++) {
+        const nx = x + dir.x * 0.3;
+        const ny = y + dir.y * 0.3;
+        const nz = z + dir.z * 0.3;
+        const out = Math.abs(nx) > this.physics.boundsHalfX || Math.abs(nz) > this.physics.boundsHalfZ;
+        if (out || ny <= this.physics.getGroundInfo(nx, nz, ny + 0.3).y || !this.physics.hasLineOfSight(x, y, z, nx, ny, nz)) break;
+        x = nx;
+        y = ny;
+        z = nz;
+      }
+      best = { x, y: y + 0.3, z, label: 'Ke sini', kind: 'go' };
+    }
+    this.peer.sendToHost({ type: 'PING_WORLD', senderName: this.save.playerName, ...best });
   }
 
   private getMySnapshotPlayer(): PlayerNetState | undefined {
@@ -1336,7 +1414,14 @@ export class GameApp {
   private loop(nowMs: number): void {
     requestAnimationFrame((t) => this.loop(t));
 
-    const dt = Math.min(0.06, (nowMs - this.lastFrameTime) / 1000);
+    const frameMs = nowMs - this.lastFrameTime;
+    if (frameMs > 0) this.fps += (1000 / frameMs - this.fps) * 0.06;
+    const dt = Math.min(0.06, frameMs / 1000);
+    this.rttClock += frameMs;
+    if (this.peer.mode === 'client' && this.rttClock > 1000) {
+      this.rttClock = 0;
+      this.peer.sendToHost({ type: 'NET_PING', t: performance.now(), rtt: this.rtt });
+    }
     this.lastFrameTime = nowMs;
     const timeSec = nowMs / 1000;
 
@@ -1424,17 +1509,7 @@ export class GameApp {
         this.ui.setBigMap(this.mapOpen);
       }
       if (this.input.consumePress('KeyV')) {
-        const px = this.localPos.x - Math.sin(this.input.yaw) * 6;
-        const pz = this.localPos.z - Math.cos(this.input.yaw) * 6;
-        const py = this.physics.getGroundInfo(px, pz).y + 1.3;
-        this.peer.sendToHost({
-          type: 'PING_WORLD',
-          senderName: this.save.playerName,
-          x: px,
-          y: py,
-          z: pz,
-          label: 'Cek titik ini'
-        });
+        this.pingAtAim(me);
       }
       if (!me.downed) {
         if (this.input.consumePress('KeyQ')) this.castSkill(0, me);
@@ -1616,6 +1691,8 @@ export class GameApp {
       snapshot: this.latestSnapshot,
       promptText,
       holdPct,
+      fps: this.fps,
+      rtt: this.peer.mode === 'client' ? this.rtt : null,
       needsClick: !this.input.locked && !this.input.uiBlocking
     });
   }
@@ -2224,9 +2301,8 @@ export class GameApp {
 
     for (const pm of this.pingMarkers) {
       const dist = Math.hypot(pm.x - this.localPos.x, pm.z - this.localPos.z);
-      const proj = this.view.projectToScreen(new THREE.Vector3(pm.x, pm.y, pm.z));
-      if (!proj.visible) continue;
-      html += `<div class="world-marker ping" style="left:${proj.x}px;top:${proj.y}px;"><b>${escapeHtml(pm.label)}</b><span>${escapeHtml(pm.senderName)}, ${Math.round(dist)} m</span></div>`;
+      const p = this.view.projectToEdge(new THREE.Vector3(pm.x, pm.y, pm.z), 64);
+      html += `<div class="world-marker ping ${pm.kind} ${p.off ? 'off' : ''}" style="left:${p.x}px;top:${p.y}px;--a:${p.angle}rad"><b>${escapeHtml(pm.label)}</b><span>${escapeHtml(pm.senderName)}, ${Math.round(dist)} m</span></div>`;
     }
 
     layer.innerHTML = html;

@@ -22,7 +22,7 @@ export interface TrackTarget {
   z: number;
 }
 
-const MONSTER_NAME: Record<MonsterNetState['type'], string> = { echo: 'Time-Echo', siren: 'Siren', stalker: 'Stalker', hound: 'Hound' };
+export const MONSTER_NAME: Record<MonsterNetState['type'], string> = { echo: 'Time-Echo', siren: 'Siren', stalker: 'Stalker', hound: 'Hound' };
 
 /** Mission points that can be acted on right now; locked ones are left out. */
 export function missionTargets(items: InteractableItem[], flags: WorldSnapshot['flags'], me: PlayerNetState): TrackTarget[] {

@@ -31,7 +31,7 @@ export interface MapFrame {
   targets: TrackTarget[];
   /** Items close enough to have been noticed without any skill. */
   nearby: { x: number; z: number; css: string }[];
-  pings: { x: number; z: number }[];
+  pings: { x: number; z: number; css: string }[];
   path: [number, number][];
 }
 
@@ -228,7 +228,10 @@ export class MapView {
     }
     for (const p of f.pings) {
       const [px, py] = pin(p.x, p.z);
-      g.strokeStyle = '#ffb066';
+      g.fillStyle = g.strokeStyle = p.css;
+      g.beginPath();
+      g.arc(px, py, 6, 0, 7);
+      g.fill();
       g.lineWidth = 3;
       g.beginPath();
       g.arc(px, py, 7 + ((t * 22) % 16), 0, 7);

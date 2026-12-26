@@ -205,6 +205,23 @@ export class CinematicRenderer {
     this.composer.render();
   }
 
+  /** Like projectToScreen, but keeps points outside the view pinned to the screen edge. */
+  projectToEdge(worldPos: THREE.Vector3, margin: number): { x: number; y: number; off: boolean; angle: number } {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const local = worldPos.clone().applyMatrix4(this.camera.matrixWorldInverse);
+    const v = worldPos.clone().project(this.camera);
+    const behind = local.z > -0.1;
+    const x = (v.x * 0.5 + 0.5) * w;
+    const y = (-v.y * 0.5 + 0.5) * h;
+    if (!behind && x > margin && x < w - margin && y > margin && y < h * 0.96) return { x, y, off: false, angle: 0 };
+    // Direction on screen from the centre; points behind go to the lower edge
+    const dx = behind ? local.x : x - w / 2;
+    const dy = behind ? Math.max(Math.abs(local.x) * 0.35, Math.abs(local.z) * 0.6) : y - h / 2;
+    const k = Math.min((w / 2 - margin) / Math.max(1e-3, Math.abs(dx)), (h * (dy > 0 ? 0.2 : 0.4)) / Math.max(1e-3, Math.abs(dy)));
+    return { x: w / 2 + dx * k, y: h / 2 + dy * k, off: true, angle: Math.atan2(dy, dx) };
+  }
+
   projectToScreen(worldPos: THREE.Vector3): { x: number; y: number; visible: boolean } {
     const v = worldPos.clone().project(this.camera);
     return {

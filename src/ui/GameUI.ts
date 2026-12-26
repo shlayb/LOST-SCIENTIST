@@ -26,6 +26,7 @@ export function escapeHtml(text: string): string {
 const GRAPHICS_LABEL: Record<GraphicsQuality, string> = { auto: 'Otomatis', high: 'Tinggi', light: 'Ringan' };
 const REAGENT_LABEL: Record<string, string> = { CYAN: 'Sian-Lumut', SULFUR: 'Sulfur-Merapi', VIOLET: 'Isotop-Ungu' };
 
+const pingClass = (ms: number): string => (ms > 180 ? 'bad' : ms > 90 ? 'mid' : 'ok');
 const SKILL_KEYS = ['Q', 'R', 'Z'] as const;
 const key = (k: string) => `<kbd>${k}</kbd>`;
 
@@ -49,6 +50,9 @@ export interface HudState {
   snapshot: WorldSnapshot;
   promptText: string | null;
   holdPct: number;
+  fps: number;
+  /** Round trip to the host in ms, or null when this player is the host or alone. */
+  rtt: number | null;
   /** The cursor is free although the game expects to own it. */
   needsClick: boolean;
 }
@@ -87,6 +91,7 @@ export class GameUI {
   private art: GameArt | null = null;
   private map = new MapView();
   private bigMap = false;
+  private netAt = 0;
   private pauseEl: HTMLElement | null = null;
   private pausedAt = 0;
   private lastInv: string[] = [];
@@ -276,7 +281,7 @@ export class GameUI {
       [key('E'), 'Ambil. Tahan untuk memperbaiki atau membangunkan rekan'],
       [key('F'), 'Senter'],
       [key('X'), 'Kembali ke item sebelumnya'],
-      [key('V'), 'Tandai titik untuk tim'],
+      [key('V'), 'Ping: tandai monster, item, atau titik yang kamu bidik. Klik tengah juga bisa'],
       [key('T'), 'Pesan radio'],
       [key('Tab'), 'Arsip'],
       [key('Esc'), 'Jeda']
@@ -586,13 +591,15 @@ export class GameUI {
 
     this.root.innerHTML = `
       <div class="hud" id="hud">
-        <div class="hud-corner">
         <div class="minimap"><canvas id="hud-map" width="400" height="340"></canvas><span class="map-key">${key('M')}</span><div id="hud-track" class="track-timer hidden"></div></div>
-        <section class="hud-mission panel">
-          <header><span class="stage-no">${stageIndex}</span><b>${stTitle}</b>${roomCode === 'SOLO' ? '' : `<small>${escapeHtml(roomCode)}</small>`}</header>
-          <p id="hud-obj" class="obj"></p>
-          <p id="hud-sub" class="obj-sub"></p>
-        </section>
+        <div id="hud-net" class="net"></div>
+        <div class="hud-right">
+          <section class="hud-mission panel">
+            <header><span class="stage-no">${stageIndex}</span><b>${stTitle}</b>${roomCode === 'SOLO' ? '' : `<small>${escapeHtml(roomCode)}</small>`}</header>
+            <p id="hud-obj" class="obj"></p>
+            <p id="hud-sub" class="obj-sub"></p>
+          </section>
+          <div id="hud-team" class="hud-team"></div>
         </div>
         <div id="hud-bigmap" class="bigmap hidden">
           <canvas id="hud-bigmap-c"></canvas>
@@ -611,7 +618,6 @@ export class GameUI {
 
         <canvas id="hud-compass" class="hud-compass" width="720" height="72" aria-hidden="true"></canvas>
         <div id="hud-alert" class="hud-alert hidden" role="alert"></div>
-        <div id="hud-team" class="hud-team"></div>
         <div id="hud-toasts" class="toasts"></div>
 
         <div class="hud-center">
@@ -656,6 +662,7 @@ export class GameUI {
       hud: el('hud'),
       map: el('hud-map'),
       track: el('hud-track'),
+      net: el('hud-net'),
       bigmap: el('hud-bigmap'),
       obj: el('hud-obj'),
       sub: el('hud-sub'),
@@ -755,6 +762,16 @@ export class GameUI {
     this.drawCompass(e.compass as HTMLCanvasElement, (-me.yaw * 180) / Math.PI);
     e.hud.style.setProperty('--role', meta.cssColor);
 
+    // Refreshed twice a second so the numbers stay readable
+    if (performance.now() - this.netAt > 500) {
+      this.netAt = performance.now();
+      const fps = Math.round(h.fps);
+      this.setHtml(
+        'net',
+        `<span class="${fps < 25 ? 'bad' : fps < 45 ? 'mid' : 'ok'}">${fps} FPS</span>${h.rtt === null ? '' : `<span class="${pingClass(h.rtt)}">${h.rtt > 0 ? Math.round(h.rtt) : '–'} ms</span>`}`
+      );
+    }
+
     // Vitals
     this.setHtml('face', this.portrait(me.role));
     const hp = Math.max(0, Math.round(me.hp));
@@ -801,7 +818,7 @@ export class GameUI {
           <div class="mate panel ${p.downed ? 'down' : ''}" style="--role:${ROLE_META[p.role].cssColor}">
             <div class="face">${this.portrait(p.role)}</div>
             <div>
-              <b>${escapeHtml(p.name)}</b>
+              <b>${escapeHtml(p.name)}${p.ping > 0 ? `<em class="${pingClass(p.ping)}">${p.ping} ms</em>` : ''}</b>
               ${p.downed ? `<small>Tumbang, ${Math.ceil(p.downedTimer)} dtk</small>` : `<div class="thin"><i style="width:${Math.round(p.hp)}%"></i></div><div class="thin bat"><i style="width:${Math.round((p.battery / p.maxBattery) * 100)}%"></i></div>`}
             </div>
           </div>`

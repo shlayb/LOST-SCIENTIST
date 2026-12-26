@@ -161,6 +161,8 @@ export interface PlayerNetState {
   cloak: number;
   shield: number;
   haste: number;
+  /** Round trip to the host in ms; -1 for the host. */
+  ping: number;
 }
 
 export type MonsterKind = 'echo' | 'siren' | 'stalker' | 'hound';
@@ -176,6 +178,9 @@ export interface MonsterNetState {
   stunTimer: number;
 }
 
+/** What a marker points at; decides its colour. */
+export type PingKind = 'go' | 'item' | 'mission' | 'danger';
+
 export interface PingMarker {
   id: string;
   senderName: string;
@@ -183,6 +188,7 @@ export interface PingMarker {
   y: number;
   z: number;
   label: string;
+  kind: PingKind;
   expiresAt: number;
 }
 
@@ -278,7 +284,9 @@ export type NetMessage =
   | { type: 'USE_ITEM'; slot: number; origin: [number, number, number]; dir: [number, number, number] }
   | { type: 'DROP_ITEM'; slot: number; dir: [number, number, number] }
   | { type: 'TAKE_DROP'; dropId: string }
-  | { type: 'PING_WORLD'; senderName: string; x: number; y: number; z: number; label: string }
+  | { type: 'PING_WORLD'; senderName: string; x: number; y: number; z: number; label: string; kind: PingKind }
+  | { type: 'NET_PING'; t: number; rtt: number }
+  | { type: 'NET_PONG'; t: number }
   | { type: 'RADIO_CHAT'; senderName: string; text: string; isMimic?: boolean; isSystem?: boolean }
   | { type: 'FX_EVENT'; fx: FxKind; pos: [number, number, number] }
   | { type: 'STAGE_WIPE' }
