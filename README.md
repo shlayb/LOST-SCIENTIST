@@ -16,6 +16,7 @@ Seluruh fitur dari GDD telah diimplementasikan secara penuh tanpa *placeholder* 
 - **4 Entitas Anomali AI:** *Time-Echoes*, *Siren Lembah* (buta cahaya, berburu suara & meniru pesan radio nama temanmu!), *Chrono-Stalker* (*Quantum Observer-Locked*: membeku total saat disorot senter & ditatap, mengejar cepat di kegelapan!), serta *Void Hound* + *Gelombang Badai Waktu Tugu*.
 - **Cerita:** tahun 2345, perang sudah berjalan tujuh tahun. Lima ilmuwan membuat portal untuk mencegahnya, tetapi portalnya rusak dan mereka jatuh ke UGM tahun 2026 yang sudah hancur. Mereka harus memperbaikinya untuk pulang.
 - **5 bab, 56 misi, 30 cutscene di dalam game, 3 akhir cerita.** Dirancang untuk sekitar 3 jam. Progres tersimpan di awal setiap misi dan bisa dilanjutkan dari lobby.
+- **Suara cutscene:** 109 kalimat direkam dengan VoxCPM2 (Apache-2.0), salah satu mesin di [VoiceStudio](https://github.com/debpalash/voicestudio). Semua suara dibuat dari deskripsi, bukan tiruan orang sungguhan. Kalau teks di `Cutscenes.ts` diubah, kalimat itu kembali ke bunyi ketik sampai direkam ulang dengan alat di `tools/voice/`.
 - **Mengubah cerita:** misi dan dialog ada di `src/story/Chapters.ts`, cutscene di `src/story/Cutscenes.ts`, dokumen dan teks akhir di `src/world/LoreLogsData.ts`. Tata letak dunia ada di `src/world/Worlds.ts`.
 - **10 Dokumen Arsip Koleksi UGM**, penyimpanan checkpoint `localStorage`, dan **Synthesizer Gamelan Pelog Jawa Terdistorsi** via Web Audio API.
 

@@ -17,6 +17,7 @@ import { SPEAKER_NAME } from '../world/MissionEngine';
 import type { Speaker } from '../world/Missions';
 import { Actor, Cutscene, CUTSCENES, Pose, Shot, V3 } from './Cutscenes';
 import { buildSet, CutSet } from './Sets';
+import { fetchVoice, takeFor, voiceKey } from './Voice';
 
 const ROLE_OF: Partial<Record<Actor['who'], ScientistRole>> = { aris: 'physicist', maya: 'engineer', sari: 'biochemist', raka: 'archivist', bima: 'security' };
 /** Voice pitch per speaker, for the soft syllable blips under each line. */
@@ -54,6 +55,12 @@ export interface StageView {
 /** Plays scripted shots with the real models, either on a dedicated set or inside the current level. */
 export class CutscenePlayer {
   private def: Cutscene | null = null;
+  private id = '';
+  /** Decoded recordings of the running scene, by shot. */
+  private lines = new Map<number, AudioBuffer>();
+  /** Length of the current recorded line, and when it started; -1 while it is still loading. */
+  private voiceSec = 0;
+  private voiceAt = -1;
   private set: CutSet | null = null;
   private stage: StageView | null = null;
   private actors: Live[] = [];
@@ -81,6 +88,8 @@ export class CutscenePlayer {
     this.clearActors();
     this.dropSet();
     this.def = def;
+    this.id = id;
+    this.loadVoices(id, def);
     this.stage = stage;
     this.onDone = onDone;
     this.set = def.set === 'stage' ? null : buildSet(def.set, this.view.renderer);
@@ -92,6 +101,38 @@ export class CutscenePlayer {
     this.index = -1;
     this.ui.openCutscene();
     this.nextShot();
+  }
+
+  /** Fetches the recordings of scenes that are coming up, so their first line starts on time. */
+  preload(ids: string[]): void {
+    for (const first of ids) {
+      for (let id: string | undefined = first; id && CUTSCENES[id]; id = CUTSCENES[id].next) {
+        const cut = id;
+        CUTSCENES[cut].shots.forEach((s, i) => s.say && takeFor(cut, i, s.say[1]) && void fetchVoice(voiceKey(cut, i)));
+      }
+    }
+  }
+
+  private loadVoices(id: string, def: Cutscene): void {
+    this.preload([id]);
+    const lines = (this.lines = new Map<number, AudioBuffer>());
+    def.shots.forEach((s, i) => {
+      if (!s.say || !takeFor(id, i, s.say[1])) return;
+      void fetchVoice(voiceKey(id, i))
+        .then((data) => data && this.audio.decode(data))
+        .then((buffer) => buffer && lines.set(i, buffer));
+    });
+  }
+
+  /** Starts the recording as soon as it is ready; a very late one is dropped. */
+  private speak(): void {
+    if (!this.voiceSec || this.voiceAt >= 0) return;
+    const buffer = this.lines.get(this.index);
+    if (buffer) {
+      this.voiceAt = this.t;
+      this.dur = Math.max(this.dur, this.t + this.voiceSec + 0.55);
+      this.audio.playLine(buffer);
+    } else if (this.t > 2.5) this.voiceSec = 0;
   }
 
   private spawn(a: Actor, scene: THREE.Scene): void {
@@ -135,7 +176,10 @@ export class CutscenePlayer {
     this.typed = 0;
     this.lineAt = 0;
     const text = shot.say?.[1] ?? '';
-    this.dur = Math.max(shot.sec ?? 5, text ? 1.6 + text.length * 0.062 : 0);
+    this.audio.stopLine();
+    this.voiceSec = (text && takeFor(this.id, this.index, text)?.sec) || 0;
+    this.voiceAt = -1;
+    this.dur = Math.max(shot.sec ?? 5, this.voiceSec ? this.voiceSec + 0.55 : text ? 1.6 + text.length * 0.062 : 0);
     for (const a of this.actors) {
       const g = shot.go?.[a.who];
       a.from.set(a.root.position.x, a.root.position.z);
@@ -184,6 +228,7 @@ export class CutscenePlayer {
 
   private end(): void {
     const done = this.onDone;
+    this.audio.stopLine();
     this.clearActors();
     this.dropSet();
     this.def = null;
@@ -197,6 +242,7 @@ export class CutscenePlayer {
   cancel(): void {
     this.onDone = null;
     if (!this.def) return;
+    this.audio.stopLine();
     this.clearActors();
     this.dropSet();
     this.def = null;
@@ -227,6 +273,7 @@ export class CutscenePlayer {
     if (!this.def) return;
     const shot = this.def.shots[this.index];
     this.t += dt;
+    this.speak();
     const k = Math.min(1, this.t / this.dur);
     this.type(shot, dt);
     this.moveActors(shot, dt, timeSec, k);
@@ -282,12 +329,12 @@ export class CutscenePlayer {
     const [who, text] = shot.say;
     if (this.typed >= text.length) return;
     const before = Math.floor(this.typed);
-    this.typed = Math.min(text.length, this.typed + dt * 34);
+    this.typed = Math.min(text.length, this.typed + dt * (this.voiceSec ? Math.max(18, text.length / (this.voiceSec * 0.9)) : 34));
     const now = Math.floor(this.typed);
     if (now === before) return;
     this.ui.cutsceneText(text.slice(0, now));
     this.lineAt += now - before;
-    if (this.lineAt >= 3 && /\S/.test(text[now - 1] ?? '')) {
+    if (!this.voiceSec && this.lineAt >= 3 && /\S/.test(text[now - 1] ?? '')) {
       this.lineAt = 0;
       this.audio.playVoice(PITCH[who], who === 'wijaya' || who === 'sistem');
     }
@@ -302,7 +349,7 @@ export class CutscenePlayer {
       const moving = dist > 0.05 && u < 1;
       if (moving) a.yaw = Math.atan2(-(a.to.x - a.from.x), -(a.to.y - a.from.y));
       a.root.position.set(p.x, this.def!.set === 'tunnel' ? Math.sin(timeSec * 1.4 + p.y) * 1.1 : this.groundAt(p.x, p.y), p.y);
-      const talking = shot.say?.[0] === a.who && this.typed < shot.say[1].length;
+      const talking = shot.say?.[0] === a.who && (this.voiceAt >= 0 ? this.t < this.voiceAt + this.voiceSec : this.typed < shot.say[1].length);
       if (a.crew) {
         const down = a.pose === 'down';
         updateScientistAvatarPose(a.crew, dt, moving, a.pose === 'kneel', down, a.yaw, talking ? Math.sin(timeSec * 7) * 0.05 : -0.02, false, 100);

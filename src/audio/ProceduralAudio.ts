@@ -1,4 +1,4 @@
-// 100% Procedural Web Audio API Horror & Sci-Fi Synthesizer (Zero external audio files)
+// Procedural Web Audio synthesizer for every effect; only the cutscene voices are recordings
 
 const PELOG_FREQS = [277.18, 293.66, 329.63, 415.30, 440.00, 554.37, 587.33];
 
@@ -9,10 +9,49 @@ export class ProceduralAudio {
   private ambientStarted = false;
   private gamelanTimer: number | null = null;
   private volume = 1;
+  private voiceGain: GainNode | null = null;
+  private voice: AudioBufferSourceNode | null = null;
 
   setVolume(v: number): void {
     this.volume = v;
-    if (this.masterGain && this.ctx) this.masterGain.gain.setTargetAtTime(0.55 * v, this.ctx.currentTime, 0.05);
+    this.mix(0.05);
+  }
+
+  /** Effects drop back while somebody is speaking. */
+  private mix(ease: number): void {
+    if (!this.ctx || !this.masterGain || !this.voiceGain) return;
+    const t = this.ctx.currentTime;
+    this.masterGain.gain.setTargetAtTime((this.voice ? 0.24 : 0.55) * this.volume, t, ease);
+    this.voiceGain.gain.setTargetAtTime(this.volume, t, 0.03);
+  }
+
+  decode(data: ArrayBuffer): Promise<AudioBuffer | null> {
+    // decodeAudioData takes the buffer away, so hand it a copy
+    return this.ctx ? this.ctx.decodeAudioData(data.slice(0)).catch(() => null) : Promise.resolve(null);
+  }
+
+  playLine(buffer: AudioBuffer): void {
+    this.stopLine();
+    if (!this.ctx || !this.voiceGain) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(this.voiceGain);
+    src.onended = () => {
+      if (this.voice !== src) return;
+      this.voice = null;
+      this.mix(0.4);
+    };
+    this.voice = src;
+    this.mix(0.08);
+    src.start();
+  }
+
+  stopLine(): void {
+    const src = this.voice;
+    if (!src) return;
+    this.voice = null;
+    src.stop();
+    this.mix(0.3);
   }
 
   /** Pitched sweep with a fast attack. */
@@ -161,6 +200,9 @@ export class ProceduralAudio {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 0.55 * this.volume;
       this.masterGain.connect(this.ctx.destination);
+      this.voiceGain = this.ctx.createGain();
+      this.voiceGain.gain.value = this.volume;
+      this.voiceGain.connect(this.ctx.destination);
       this.noiseBuffer = this.createNoiseBuffer(2.0);
     }
     if (this.ctx && this.ctx.state === 'suspended') {

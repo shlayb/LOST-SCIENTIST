@@ -975,6 +975,11 @@ export class GameApp {
     this.visorGlow.intensity = 0.5;
 
     this.activeStage = buildStageWorld(stageIndex, this.scene, this.physics, this.atmosphere);
+    this.cinema.preload([
+      INTRO[stageIndex] ?? '',
+      ...CHAPTERS[stageIndex].missions.flatMap((m) => [m.cut ?? '', m.cutAfter ?? '']),
+      ...(stageIndex === 5 ? ['akhir', 'akhir_A', 'akhir_B', 'akhir_C'] : [])
+    ]);
     if (spawn) {
       this.activeStage.spawnPoints = [0, 1, 2, 3, 4].map((i) => {
         const [x, z] = this.physics.freeSpot(spawn[0] + Math.cos(i * 1.3) * (i ? 1.4 : 0), spawn[1] + Math.sin(i * 1.3) * (i ? 1.4 : 0));
