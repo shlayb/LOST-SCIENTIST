@@ -5,7 +5,13 @@ export interface SaveData {
   highestStageUnlocked: number;
   collectedLogs: number[];
   graphics: GraphicsQuality;
+  sensitivity: number;
+  volume: number;
+  fov: number;
 }
+
+const num = (v: unknown, lo: number, hi: number, fallback: number): number =>
+  typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
 
 const STORAGE_KEY = 'zp_ugm_2345_save_v1';
 
@@ -26,7 +32,10 @@ export class SaveManager {
           collectedLogs: Array.isArray(parsed.collectedLogs)
             ? Array.from(new Set(parsed.collectedLogs.filter((n) => typeof n === 'number' && n >= 1 && n <= 10)))
             : [],
-          graphics: parsed.graphics === 'high' || parsed.graphics === 'light' ? parsed.graphics : 'auto'
+          graphics: parsed.graphics === 'high' || parsed.graphics === 'light' ? parsed.graphics : 'auto',
+          sensitivity: num(parsed.sensitivity, 0.2, 3, 1),
+          volume: num(parsed.volume, 0, 1, 0.8),
+          fov: num(parsed.fov, 55, 95, 70)
         };
       }
     } catch {
@@ -36,7 +45,10 @@ export class SaveManager {
       playerName: DEFAULT_NAMES[Math.floor(Math.random() * DEFAULT_NAMES.length)],
       highestStageUnlocked: 1,
       collectedLogs: [],
-      graphics: 'auto'
+      graphics: 'auto',
+      sensitivity: 1,
+      volume: 0.8,
+      fov: 70
     };
   }
 
@@ -55,9 +67,8 @@ export class SaveManager {
     return cur;
   }
 
-  static setGraphics(graphics: GraphicsQuality): SaveData {
-    const cur = this.load();
-    cur.graphics = graphics;
+  static setSettings(patch: Partial<Pick<SaveData, 'graphics' | 'sensitivity' | 'volume' | 'fov'>>): SaveData {
+    const cur = { ...this.load(), ...patch };
     this.save(cur);
     return cur;
   }

@@ -3,14 +3,17 @@ import { ProceduralAudio } from '../audio/ProceduralAudio';
 import { createHostMonster, HostMonster, simulateHostMonsters } from '../entities/MonsterAI';
 import { PeerManager } from '../net/PeerManager';
 import {
-  BackupToolType,
   DecoyBeaconState,
+  DeployState,
+  DropState,
+  FxKind,
   LobbyPlayerInfo,
   MonsterNetState,
   NetMessage,
   PingMarker,
   PlayerNetState,
   ROLE_META,
+  ProjectileState,
   ScientistRole,
   WorldSnapshot
 } from '../net/protocol';
@@ -19,12 +22,19 @@ import {
   buildScientistAvatarMesh,
   MonsterAvatarRig,
   ScientistAvatarRig,
+  setHeldItem,
+  setStatusFx,
   updateMonsterAvatarAnim,
   updateScientistAvatarPose
 } from '../render/Characters';
 import { Atmosphere, atmosUniforms, STAGE_MOOD } from '../render/Atmosphere';
 import { CinematicRenderer, GraphicsQuality } from '../render/CinematicRenderer';
 import { buildMenuDiorama } from '../render/MenuDiorama';
+import { addItem, canTake, cloneInventory, emptyInventory, Inventory, INVENTORY_SLOTS, ItemId, ITEMS, rollCrateItem, takeFromSlot } from '../items/ItemDefs';
+import { renderArt } from '../render/Icons';
+import { animatePickup, buildItemModel, buildPickup, CarryId } from '../render/ItemModels';
+import { USE_TIMING, ViewModel } from '../render/ViewModel';
+import { buildDeployVisual } from '../render/Deployables';
 import { createGhostMaterial, createGlowMaterial, GhostMaterial } from '../render/SurfaceMaterial';
 import { escapeHtml, GameUI } from '../ui/GameUI';
 import { STAGE_TITLES } from '../world/LoreLogsData';
@@ -40,6 +50,18 @@ const FLASHLIGHT_INTENSITY = 21;
 const BEACON_GEO = new THREE.OctahedronGeometry(1, 0);
 const BEACON_OBJECTIVE = createGlowMaterial(0xffc861, 2.4, { depthTest: false, transparent: true, opacity: 0.85 });
 const BEACON_MONSTER = createGlowMaterial(0xff5038, 2.8, { depthTest: false, transparent: true, opacity: 0.85 });
+
+const GRAVITY = 15.5;
+const JUMP_SPEED = 5.5;
+const REWIND_SECONDS = 4;
+
+interface HostProjectile extends ProjectileState {
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  yaw: number;
+}
 
 export class GameApp {
   private view: CinematicRenderer;
@@ -58,6 +80,8 @@ export class GameApp {
   private localSpot: THREE.SpotLight;
   private localSpotTarget: THREE.Object3D;
   private visorGlow: THREE.PointLight;
+  /** Fixed pool for flares and turrets: changing the light count would recompile every shader. */
+  private propLights = Array.from({ length: 3 }, () => new THREE.PointLight(0xffffff, 0, 15, 1.4));
 
   // Game Mode & Lobby State
   private phase: 'menu_bg' | 'prologue' | 'playing' | 'wipe' | 'ending' = 'menu_bg';
@@ -69,7 +93,7 @@ export class GameApp {
   private activeStage: BuiltStage | null = null;
   private remoteAvatars = new Map<string, ScientistAvatarRig>();
   private monsterAvatars = new Map<string, MonsterAvatarRig>();
-  private decoyMeshes: THREE.Object3D[] = [];
+  private propMeshes = new Map<string, THREE.Object3D>();
   private pingMarkers: PingMarker[] = [];
 
   // Host Authoritative State
@@ -78,6 +102,12 @@ export class GameApp {
   private hostMonsters: HostMonster[] = [];
   private hostFlags: Record<string, boolean | number | string> = {};
   private hostDecoys: DecoyBeaconState[] = [];
+  private hostDeploys: (DeployState & { tick: number })[] = [];
+  private hostProjectiles: HostProjectile[] = [];
+  private hostDrops: DropState[] = [];
+  /** Inventories as they were when the stage began, restored on retry. */
+  private stageStartInv = new Map<string, Inventory>();
+  private uid = 0;
   private hostSnapshotAccum = 0;
   private wipeTriggered = false;
 
@@ -93,15 +123,31 @@ export class GameApp {
     alertBanner: '',
     stormTimer: 0,
     portalCharge: 0,
-    decoys: []
+    decoys: [],
+    deploys: [],
+    projectiles: [],
+    drops: []
   };
 
   private localPos = new THREE.Vector3(0, 0, 30);
   private localFlashlight = true;
   private localStamina = 100;
   private localMaxStamina = 100;
-  private gadgetCooldown = 0;
-  private backupCooldown = 0;
+  private skillCooldown: [number, number] = [0, 0];
+  private velY = 0;
+  private grounded = true;
+  private coyote = 0;
+  private jumpBuffer = 0;
+  private moveSpeed = 0;
+  private viewModel: ViewModel | null = null;
+  /** 0 is the torch; 1..n are inventory slots. */
+  private selectedSlot = 0;
+  private lastSlot = 0;
+  private pendingUse: { slot: number; id: ItemId; t: number } | null = null;
+  private useLock = 0;
+  private history: { t: number; x: number; y: number; z: number; hp: number }[] = [];
+  private invCount = 0;
+  private paused = false;
   private stepAccum = 0;
   private holdProgress = 0;
   private holdTargetId: string | null = null;
@@ -118,9 +164,16 @@ export class GameApp {
   constructor(canvas: HTMLCanvasElement, uiRoot: HTMLElement, markersLayer: HTMLElement, cracksEl: HTMLElement) {
     this.save = SaveManager.load();
     this.view = new CinematicRenderer(canvas);
-    this.view.setQuality(this.save.graphics);
     this.input = new InputManager(canvas);
     this.audio = new ProceduralAudio();
+    this.applySettings();
+    this.input.onLockLost = () => {
+      if (this.phase === 'playing' && !this.ui.isModalOrChatOpen()) this.openPause();
+    };
+    // Ctrl is crouch and W is forward: without this, crouch-walking closes the tab.
+    window.addEventListener('beforeunload', (e) => {
+      if (this.phase === 'playing') e.preventDefault();
+    });
     this.peer = new PeerManager();
     this.physics = new PhysicsWorld();
 
@@ -137,10 +190,11 @@ export class GameApp {
       onNameChange: (name) => {
         this.save = SaveManager.setPlayerName(name);
       },
-      onGraphicsChange: (g: GraphicsQuality) => {
-        this.save = SaveManager.setGraphics(g);
-        this.view.setQuality(g);
+      onSettings: (patch) => {
+        this.save = SaveManager.setSettings(patch);
+        this.applySettings();
       },
+      onResume: () => this.closePause(),
       onHostCreate: () => this.handleCreateHost(),
       onClientJoin: (code) => this.handleJoinClient(code),
       onStartSolo: () => this.handleStartSolo(),
@@ -158,7 +212,6 @@ export class GameApp {
           value
         });
       },
-      onSelectBackupTool: (tool) => this.applyLocalBackupTool(tool),
       onCloseModal: () => {
         this.input.uiBlocking = false;
         if (this.phase === 'playing') this.input.requestPointerLock();
@@ -174,7 +227,7 @@ export class GameApp {
       },
       onRetryStage: () => {
         if (this.isHostAuthority()) {
-          this.hostStartStage(this.selectedStage, false);
+          this.hostStartStage(this.selectedStage, false, 'retry');
         }
       },
       onReturnMainMenu: () => this.returnToMainMenu()
@@ -183,10 +236,41 @@ export class GameApp {
     this.bindNetworkHandlers();
     this.enterMenuScene();
     this.input.uiBlocking = true;
+    this.ui.setArt(renderArt(this.view.renderer));
     this.ui.showMainMenu(this.save);
 
     window.addEventListener('click', () => this.audio.init(), { once: true });
     requestAnimationFrame((t) => this.loop(t));
+  }
+
+  private applySettings(): void {
+    this.input.sensitivity = this.save.sensitivity;
+    this.audio.setVolume(this.save.volume);
+    this.view.setQuality(this.save.graphics);
+    this.view.setFov(this.save.fov);
+  }
+
+  // ==========================================================================
+  // PAUSE
+  // ==========================================================================
+  private openPause(): void {
+    if (this.paused || this.phase !== 'playing') return;
+    this.paused = true;
+    this.input.releasePointerLock();
+    this.input.uiBlocking = true;
+    this.input.clearJustPressed();
+    this.pendingUse = null;
+    this.holdProgress = 0;
+    this.ui.showPause(this.save, { solo: this.peer.mode === 'solo', canRestart: this.isHostAuthority(), stage: this.selectedStage });
+  }
+
+  private closePause(): void {
+    if (!this.paused) return;
+    this.paused = false;
+    this.ui.hidePause();
+    this.input.uiBlocking = false;
+    this.input.clearJustPressed();
+    if (this.phase === 'playing') this.input.requestPointerLock();
   }
 
   private isHostAuthority(): boolean {
@@ -208,7 +292,8 @@ export class GameApp {
 
   private clearScene(): void {
     // Release GPU memory of the previous stage; shared materials and textures stay cached.
-    this.scene.remove(this.localSpot, this.localSpotTarget, this.visorGlow);
+    this.scene.remove(this.localSpot, this.localSpotTarget, this.visorGlow, ...this.propLights);
+    for (const l of this.propLights) l.intensity = 0;
     this.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (mesh.isMesh || (o as THREE.Points).isPoints) mesh.geometry.dispose();
@@ -220,12 +305,13 @@ export class GameApp {
     this.fxGroup = new THREE.Group();
     this.scanBeaconGroup = new THREE.Group();
     this.scene.add(this.fxGroup, this.scanBeaconGroup);
-    this.scene.add(this.localSpot, this.localSpotTarget, this.visorGlow);
+    this.scene.add(this.localSpot, this.localSpotTarget, this.visorGlow, ...this.propLights);
     this.localSpot.target = this.localSpotTarget;
 
     this.remoteAvatars.clear();
     this.monsterAvatars.clear();
-    this.decoyMeshes = [];
+    this.propMeshes.clear();
+    this.viewModel = null;
     this.transientSpheres = [];
   }
 
@@ -325,6 +411,7 @@ export class GameApp {
   }
 
   private returnToMainMenu(errMsg = ''): void {
+    this.paused = false;
     this.peer.shutdown();
     this.input.releasePointerLock();
     this.input.uiBlocking = true;
@@ -368,29 +455,7 @@ export class GameApp {
           if (this.phase === 'playing' && this.activeStage) {
             // Hot-join into active expedition!
             const sp = this.activeStage.spawnPoints[this.hostPlayers.size % this.activeStage.spawnPoints.length];
-            const meta = ROLE_META[freeRole];
-            this.hostPlayers.set(senderId, {
-              id: senderId,
-              name: cleanName,
-              role: freeRole,
-              x: sp[0],
-              y: sp[1],
-              z: sp[2],
-              yaw: 0,
-              pitch: 0,
-              flashlightOn: true,
-              crouching: false,
-              sprinting: false,
-              noiseRadius: 0,
-              hp: 100,
-              battery: meta.maxBattery,
-              maxBattery: meta.maxBattery,
-              stability: 100,
-              downed: false,
-              downedTimer: 45,
-              backupTool: 'none',
-              reviveProgress: 0
-            });
+            this.hostPlayers.set(senderId, this.makePlayer(senderId, cleanName, freeRole, sp, this.starterInventory(freeRole)));
             this.peer.sendToClient(senderId, {
               type: 'STAGE_TRANSITION',
               stageIndex: this.selectedStage,
@@ -456,7 +521,8 @@ export class GameApp {
             hp.flashlightOn = hp.battery > 0 ? msg.flashlightOn : false;
             hp.crouching = msg.crouching;
             hp.sprinting = msg.sprinting;
-            hp.noiseRadius = msg.noiseRadius;
+            hp.noiseRadius = hp.cloak > 0 ? 0 : msg.noiseRadius;
+            hp.held = msg.held;
           }
           break;
         }
@@ -470,6 +536,15 @@ export class GameApp {
           if (!this.isHostAuthority() || !this.activeStage) return;
           const actor = this.hostPlayers.get(senderId);
           if (!actor || actor.downed) return;
+          const item = this.activeStage.interactables.find((i) => i.id === msg.targetId);
+          if (item?.pickup) {
+            this.hostTakePickup(actor, item);
+            return;
+          }
+          if (msg.targetId === 'supply_crate') {
+            this.hostOpenCrate(item!);
+            return;
+          }
           this.activeStage.onInteract(
             msg.targetId,
             actor,
@@ -497,11 +572,41 @@ export class GameApp {
           break;
         }
 
-        case 'GADGET_TRIGGER': {
+        case 'SKILL_TRIGGER': {
           if (!this.isHostAuthority()) return;
           const actor = this.hostPlayers.get(senderId);
-          if (actor && !actor.downed) {
-            this.hostExecuteGadget(actor, msg.isBackup, msg.origin);
+          if (actor && !actor.downed) this.hostExecuteSkill(actor, msg.slot, msg.origin, msg.yaw, msg.value);
+          break;
+        }
+
+        case 'USE_ITEM': {
+          if (!this.isHostAuthority()) return;
+          const actor = this.hostPlayers.get(senderId);
+          if (actor && !actor.downed) this.hostUseItem(actor, msg.slot, msg.origin, msg.dir);
+          break;
+        }
+
+        case 'DROP_ITEM': {
+          if (!this.isHostAuthority()) return;
+          const actor = this.hostPlayers.get(senderId);
+          const st = actor?.inv[msg.slot];
+          if (actor && st) {
+            actor.inv[msg.slot] = null;
+            const to = this.physics.resolveMove(actor.x, actor.z, actor.x + msg.dir[0] * 1.3, actor.z + msg.dir[2] * 1.3, actor.y, 0.3);
+            this.hostSpawnDrop(st.id, st.n, to.x, to.z, actor.y);
+          }
+          break;
+        }
+
+        case 'TAKE_DROP': {
+          if (!this.isHostAuthority()) return;
+          const actor = this.hostPlayers.get(senderId);
+          const idx = this.hostDrops.findIndex((d) => d.id === msg.dropId);
+          if (actor && !actor.downed && idx >= 0) {
+            const d = this.hostDrops[idx];
+            const left = addItem(actor.inv, d.item, d.n);
+            if (left > 0) d.n = left;
+            else this.hostDrops.splice(idx, 1);
           }
           break;
         }
@@ -552,41 +657,62 @@ export class GameApp {
   // ==========================================================================
   // STAGE INITIALIZATION & HOST AUTHORITY SETUP
   // ==========================================================================
-  private hostStartStage(stageIndex: number, showPrologueFirst: boolean): void {
+  private starterInventory(role: ScientistRole): Inventory {
+    const inv = emptyInventory();
+    for (const id of ROLE_META[role].startItems) addItem(inv, id, ITEMS[id].give);
+    return inv;
+  }
+
+  private makePlayer(id: string, name: string, role: ScientistRole, at: [number, number, number], inv: Inventory): PlayerNetState {
+    const meta = ROLE_META[role];
+    return {
+      id,
+      name,
+      role,
+      x: at[0],
+      y: at[1],
+      z: at[2],
+      yaw: 0,
+      pitch: 0,
+      flashlightOn: true,
+      crouching: false,
+      sprinting: false,
+      noiseRadius: 0,
+      hp: 100,
+      battery: meta.maxBattery,
+      maxBattery: meta.maxBattery,
+      stability: 100,
+      downed: false,
+      downedTimer: 45,
+      reviveProgress: 0,
+      inv,
+      held: null,
+      cloak: 0,
+      shield: 0,
+      haste: 0
+    };
+  }
+
+  /** 'fresh' hands out class loadouts, 'advance' keeps what everyone carries, 'retry' rolls back to the stage start. */
+  private hostStartStage(stageIndex: number, showPrologueFirst: boolean, mode: 'fresh' | 'advance' | 'retry' = 'fresh'): void {
     this.selectedStage = stageIndex;
     SaveManager.unlockStage(stageIndex);
     this.save = SaveManager.load();
 
     this.hostFlags = {};
     this.hostDecoys = [];
+    this.hostDeploys = [];
+    this.hostProjectiles = [];
+    this.hostDrops = [];
     this.wipeTriggered = false;
+    const carried = new Map(Array.from(this.hostPlayers.values(), (p) => [p.id, p.inv] as const));
     this.hostPlayers.clear();
 
-    const defaultTools: BackupToolType[] = ['mini_emp', 'portable_scanner', 'med_spray'];
-    this.lobbyPlayers.forEach((lp, idx) => {
-      const meta = ROLE_META[lp.role];
-      this.hostPlayers.set(lp.id, {
-        id: lp.id,
-        name: lp.name,
-        role: lp.role,
-        x: 0,
-        y: 0,
-        z: 0,
-        yaw: 0,
-        pitch: 0,
-        flashlightOn: true,
-        crouching: false,
-        sprinting: false,
-        noiseRadius: 0,
-        hp: 100,
-        battery: meta.maxBattery,
-        maxBattery: meta.maxBattery,
-        stability: 100,
-        downed: false,
-        downedTimer: 45,
-        backupTool: this.lobbyPlayers.length <= 3 ? defaultTools[idx % defaultTools.length] : 'none',
-        reviveProgress: 0
-      });
+    this.lobbyPlayers.forEach((lp) => {
+      const inv =
+        (mode === 'advance' ? carried.get(lp.id) : mode === 'retry' ? this.stageStartInv.get(lp.id) : undefined) ?? this.starterInventory(lp.role);
+      this.stageStartInv.set(lp.id, cloneInventory(inv));
+      this.hostPlayers.set(lp.id, this.makePlayer(lp.id, lp.name, lp.role, [0, 0, 0], cloneInventory(inv)));
     });
 
     if (showPrologueFirst) {
@@ -630,8 +756,16 @@ export class GameApp {
     const myRole = this.lobbyPlayers[myIndex]?.role ?? 'physicist';
     this.localMaxStamina = ROLE_META[myRole].maxStamina;
     this.localStamina = this.localMaxStamina;
-    this.gadgetCooldown = 0;
-    this.backupCooldown = 0;
+    this.skillCooldown = [0, 0];
+    this.velY = 0;
+    this.grounded = true;
+    this.selectedSlot = 0;
+    this.pendingUse = null;
+    this.history = [];
+    this.invCount = -1;
+    this.paused = false;
+    this.viewModel = new ViewModel(myRole);
+    this.scene.add(this.viewModel.group);
 
     if (this.isHostAuthority()) {
       this.hostMonsters = this.activeStage.initialMonsters.map((m) => createHostMonster(m.id, m.type, m.waypoints));
@@ -669,16 +803,13 @@ export class GameApp {
     return {
       playerCount: Math.max(1, this.hostPlayers.size),
       broadcastRadio: (sender, text, isSystem) => this.hostBroadcastRadio(sender, text, isSystem),
-      emitFx: (fx, pos) => {
-        this.playLocalFxEvent(fx, pos);
-        this.peer.broadcastFromHost({ type: 'FX_EVENT', fx, pos });
-      },
+      emitFx: (fx, pos) => this.emitFxAll(fx, pos),
       collectLog: (logId) => {
         this.save = SaveManager.addCollectedLog(logId);
       },
       advanceToStage: (nextStage) => {
         this.audio.playPuzzleSuccess();
-        this.hostStartStage(nextStage, false);
+        this.hostStartStage(nextStage, false, 'advance');
       },
       triggerEnding: (endingId) => {
         this.peer.broadcastFromHost({ type: 'TRIGGER_ENDING', endingId });
@@ -687,6 +818,10 @@ export class GameApp {
       damagePlayer: (playerId, hpLoss, batLoss, stabLoss) => {
         const p = this.hostPlayers.get(playerId);
         if (!p || p.downed) return;
+        if (p.shield > 0) {
+          this.emitFxAll('hit', [p.x, p.y + 1.2, p.z]);
+          return;
+        }
         p.hp = Math.max(0, p.hp - hpLoss);
         p.battery = Math.max(0, p.battery - batLoss);
         const stabFactor = p.role === 'physicist' ? 0.65 : 1.0;
@@ -719,110 +854,266 @@ export class GameApp {
     this.peer.broadcastFromHost(pkt);
   }
 
-  private hostExecuteGadget(actor: PlayerNetState, isBackup: boolean, origin: [number, number, number]): void {
-    const helpers = this.makeHostHelpers();
+  private emitFxAll(fx: FxKind, pos: [number, number, number]): void {
+    this.playLocalFxEvent(fx, pos);
+    this.peer.broadcastFromHost({ type: 'FX_EVENT', fx, pos });
+  }
 
-    if (isBackup) {
-      if (actor.backupTool === 'none' || actor.battery < 8) return;
-      actor.battery = Math.max(0, actor.battery - 8);
-      if (actor.backupTool === 'portable_scanner') {
-        helpers.emitFx('scan', origin);
-      } else if (actor.backupTool === 'mini_emp') {
-        helpers.emitFx('emp', origin);
-        for (const m of this.hostMonsters) {
-          if (Math.hypot(m.x - origin[0], m.z - origin[2]) < 6.8) {
-            m.stunTimer = 3.8;
+  private stunAround(x: number, z: number, radius: number, seconds: number, pushStalker = 0): void {
+    for (const m of this.hostMonsters) {
+      const d = Math.hypot(m.x - x, m.z - z);
+      if (d > radius) continue;
+      m.stunTimer = Math.max(m.stunTimer, seconds);
+      if (pushStalker > 0 && m.type === 'stalker') this.knockBack(m, x, z, pushStalker);
+    }
+  }
+
+  private knockBack(m: HostMonster, fromX: number, fromZ: number, dist: number): void {
+    const d = Math.max(0.1, Math.hypot(m.x - fromX, m.z - fromZ));
+    const dx = (m.x - fromX) / d;
+    const dz = (m.z - fromZ) / d;
+    // Short steps, so a shove cannot carry anything through a wall
+    for (let left = dist; left > 0; left -= 0.4) {
+      const mv = this.physics.resolveMove(m.x, m.z, m.x + dx * 0.4, m.z + dz * 0.4, m.y, 0.42);
+      m.x = mv.x;
+      m.z = mv.z;
+    }
+  }
+
+  private hostExecuteSkill(actor: PlayerNetState, slot: 0 | 1, origin: [number, number, number], yaw: number, value = 0): void {
+    const skill = ROLE_META[actor.role].skills[slot];
+    if (actor.battery < skill.batteryCost) return;
+    actor.battery = Math.max(0, actor.battery - skill.batteryCost);
+    const near = (r: number) => Array.from(this.hostPlayers.values()).filter((p) => Math.hypot(p.x - actor.x, p.z - actor.z) < r);
+    const [x, y, z] = origin;
+
+    switch (skill.id) {
+      case 'scan':
+        this.emitFxAll('scan', origin);
+        break;
+      case 'blink':
+        this.emitFxAll('blink', origin);
+        break;
+      case 'overcharge':
+        this.emitFxAll('charge', origin);
+        for (const p of near(7)) p.battery = Math.min(p.maxBattery, p.battery + 28);
+        break;
+      case 'tesla': {
+        const at = this.physics.resolveMove(actor.x, actor.z, actor.x - Math.sin(yaw) * 1.5, actor.z - Math.cos(yaw) * 1.5, actor.y, 0.3);
+        const gy = this.physics.getGroundInfo(at.x, at.z, actor.y).y;
+        this.hostDeploys.push({ id: `t${this.uid++}`, kind: 'tesla', x: at.x, y: gy, z: at.z, timer: 15, tick: 0.5 });
+        this.emitFxAll('weld', [at.x, gy + 1, at.z]);
+        break;
+      }
+      case 'medmist':
+        this.emitFxAll('spray', origin);
+        this.hostFlags.sporeNeutralTimer = 12;
+        for (const p of near(6.5)) {
+          if (p.downed) {
+            p.downed = false;
+            p.hp = 45;
+          } else {
+            p.hp = Math.min(100, p.hp + 38);
           }
         }
-      } else if (actor.backupTool === 'med_spray') {
-        helpers.emitFx('spray', origin);
-        actor.hp = Math.min(100, actor.hp + 28);
-        this.hostFlags.sporeNeutralTimer = 10;
+        break;
+      case 'cloak':
+        this.emitFxAll('cloak', origin);
+        for (const p of near(5)) if (!p.downed) p.cloak = 7;
+        break;
+      case 'decoy': {
+        const at = this.physics.resolveMove(actor.x, actor.z, actor.x - Math.sin(yaw) * 2, actor.z - Math.cos(yaw) * 2, actor.y, 0.3);
+        this.hostDecoys.push({ kind: 'holo', yaw, x: at.x, y: this.physics.getGroundInfo(at.x, at.z, actor.y).y, z: at.z, timer: 10 });
+        this.emitFxAll('cloak', [at.x, y, at.z]);
+        break;
       }
+      case 'rewind':
+        // The client keeps its own trail; it reports the health it had back then.
+        actor.hp = Math.max(actor.hp, Math.min(100, value));
+        this.emitFxAll('rewind', origin);
+        break;
+      case 'emp':
+        this.emitFxAll('emp', origin);
+        this.stunAround(x, z, 9.5, 5, 8);
+        break;
+      case 'shield':
+        actor.shield = 5;
+        this.emitFxAll('shield', origin);
+        break;
+    }
+  }
+
+  // ==========================================================================
+  // ITEMS (HOST)
+  // ==========================================================================
+  private hostSpawnDrop(item: ItemId, n: number, x: number, z: number, feetY: number): void {
+    this.hostDrops.push({ id: `d${this.uid++}`, item, n, x, y: this.physics.getGroundInfo(x, z, feetY).y, z });
+  }
+
+  private hostTakePickup(actor: PlayerNetState, item: InteractableItem): void {
+    if (this.hostFlags[item.id] || !canTake(actor.inv, item.pickup!)) return;
+    this.hostFlags[item.id] = true;
+    const left = addItem(actor.inv, item.pickup!, ITEMS[item.pickup!].give);
+    if (left > 0) this.hostSpawnDrop(item.pickup!, left, item.x, item.z, actor.y);
+  }
+
+  private hostOpenCrate(crate: InteractableItem): void {
+    if (this.hostFlags.supply_crate) return;
+    this.hostFlags.supply_crate = true;
+    this.emitFxAll('puzzle_ok', [crate.x, 1, crate.z]);
+    const n = 3 + Math.min(3, this.hostPlayers.size);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + 0.4;
+      const at = this.physics.resolveMove(crate.x, crate.z + 1.2, crate.x + Math.cos(a) * 1.7, crate.z + 1.2 + Math.sin(a) * 1.1, 0, 0.3);
+      const id = rollCrateItem();
+      this.hostSpawnDrop(id, 1, at.x, at.z, 0.2);
+    }
+  }
+
+  private hostUseItem(actor: PlayerNetState, slot: number, origin: [number, number, number], dir: [number, number, number]): void {
+    const stack = actor.inv[slot];
+    if (!stack) return;
+    const id = stack.id;
+
+    if (id === 'crowbar') {
+      let landed = false;
+      const flat = Math.max(0.2, Math.hypot(dir[0], dir[2]));
+      for (const m of this.hostMonsters) {
+        const dx = m.x - actor.x;
+        const dz = m.z - actor.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 2.7 || (dx * dir[0] + dz * dir[2]) / Math.max(0.1, d * flat) < 0.45) continue;
+        landed = true;
+        this.knockBack(m, actor.x, actor.z, m.type === 'stalker' ? 1.6 : 3);
+        // Stone does not flinch for long
+        m.stunTimer = Math.max(m.stunTimer, m.type === 'stalker' ? 0.7 : 2);
+        this.emitFxAll('hit', [m.x, m.y + 1.1, m.z]);
+      }
+      if (landed) takeFromSlot(actor.inv, slot);
       return;
     }
 
-    const meta = ROLE_META[actor.role];
-    if (actor.battery < meta.batteryCost) return;
-    actor.battery = Math.max(0, actor.battery - meta.batteryCost);
-
-    switch (actor.role) {
-      case 'physicist': {
-        helpers.emitFx('scan', origin);
+    takeFromSlot(actor.inv, slot);
+    switch (id) {
+      case 'battery':
+        actor.battery = Math.min(actor.maxBattery, actor.battery + 38);
         break;
-      }
-      case 'engineer': {
-        helpers.emitFx('weld', origin);
-        let shared = 0;
-        for (const mate of this.hostPlayers.values()) {
-          if (mate.id !== actor.id && Math.hypot(mate.x - actor.x, mate.z - actor.z) < 6.5) {
-            mate.battery = Math.min(mate.maxBattery, mate.battery + 24);
-            shared++;
-          }
-        }
-        if (shared === 0) {
-          // Self micro-regulator boost if alone
-          actor.stability = Math.min(100, actor.stability + 20);
-        } else {
-          this.hostBroadcastRadio(actor.name, 'Transfer daya baterai ke kostum rekan selesai!');
-        }
+      case 'medkit':
+        actor.hp = Math.min(100, actor.hp + 45);
         break;
-      }
-      case 'biochemist': {
-        helpers.emitFx('spray', origin);
-        this.hostFlags.sporeNeutralTimer = 12;
-        for (const mate of this.hostPlayers.values()) {
-          if (Math.hypot(mate.x - actor.x, mate.z - actor.z) < 6.5) {
-            if (mate.downed) {
-              mate.downed = false;
-              mate.hp = 45;
-            } else {
-              mate.hp = Math.min(100, mate.hp + 38);
-            }
-          }
-        }
+      case 'jamu':
+        actor.hp = Math.min(100, actor.hp + 20);
+        actor.stability = Math.min(100, actor.stability + 40);
         break;
-      }
-      case 'archivist': {
-        this.hostDecoys.push({ x: origin[0], y: origin[1], z: origin[2], timer: 10 });
-        this.hostBroadcastRadio(actor.name, 'Audio Decoy aktif selama 10 detik untuk mengecoh Siren!');
+      case 'kopi':
+        actor.haste = 12;
         break;
-      }
-      case 'security': {
-        helpers.emitFx('emp', origin);
-        for (const m of this.hostMonsters) {
-          const d = Math.hypot(m.x - origin[0], m.z - origin[2]);
-          if (d < 9.5) {
-            m.stunTimer = 5.0;
-            if (m.type === 'stalker' && d > 0.1) {
-              const pushX = m.x + ((m.x - origin[0]) / d) * 8;
-              const pushZ = m.z + ((m.z - origin[2]) / d) * 8;
-              const mv = this.physics.resolveMove(m.x, m.z, pushX, pushZ, m.y, 0.42);
-              m.x = mv.x;
-              m.z = mv.z;
-            }
-          }
-        }
+      case 'crystal':
+        actor.stability = Math.min(100, actor.stability + 50);
         break;
+      case 'scanner':
+        this.emitFxAll('scan', origin);
+        break;
+      default: {
+        const v = 12.5;
+        this.hostProjectiles.push({
+          id: `p${this.uid++}`,
+          item: id,
+          x: origin[0] + dir[0] * 0.5,
+          y: origin[1] + dir[1] * 0.5,
+          z: origin[2] + dir[2] * 0.5,
+          vx: dir[0] * v,
+          vy: dir[1] * v + 2.6,
+          vz: dir[2] * v,
+          age: 0,
+          yaw: actor.yaw
+        });
       }
     }
   }
 
-  private applyLocalBackupTool(tool: BackupToolType): void {
-    const me = this.getMySnapshotPlayer();
-    if (me) me.backupTool = tool;
-    if (this.isHostAuthority()) {
-      const hp = this.hostPlayers.get(this.peer.localId);
-      if (hp) hp.backupTool = tool;
+  private updateHostWorldItems(dt: number): void {
+    for (let i = this.hostProjectiles.length - 1; i >= 0; i--) {
+      const p = this.hostProjectiles[i];
+      p.age += dt;
+      p.vy -= 13 * dt;
+      const nx = p.x + p.vx * dt;
+      const nz = p.z + p.vz * dt;
+      const ny = p.y + p.vy * dt;
+      const hitWall = !this.physics.hasLineOfSight(p.x, p.y, p.z, nx + p.vx * 0.02, ny, nz + p.vz * 0.02);
+      const outside = Math.abs(nx) > this.physics.boundsHalfX || Math.abs(nz) > this.physics.boundsHalfZ;
+      if (hitWall || outside) {
+        p.vx *= -0.25;
+        p.vz *= -0.25;
+      } else {
+        p.x = nx;
+        p.z = nz;
+      }
+      p.y = ny;
+      const ground = this.physics.getGroundInfo(p.x, p.z, p.y + 0.3).y;
+      const struck = this.hostMonsters.some((m) => Math.hypot(m.x - p.x, m.z - p.z) < 0.8 && p.y < m.y + 2.4);
+      if (p.y > ground + 0.05 && !struck && p.age < 4) continue;
+
+      this.hostProjectiles.splice(i, 1);
+      const at: [number, number, number] = [p.x, ground + 0.1, p.z];
+      if (p.item === 'emp') {
+        this.emitFxAll('emp', at);
+        this.stunAround(p.x, p.z, 6.5, 4, 3);
+      } else if (p.item === 'flare') {
+        this.emitFxAll('ignite', at);
+        this.hostDeploys.push({ id: `f${this.uid++}`, kind: 'flare', x: p.x, y: ground, z: p.z, timer: 20, tick: 0 });
+      } else if (p.item === 'petasan') {
+        this.emitFxAll('bang', at);
+        this.hostDecoys.push({ kind: 'petasan', yaw: 0, x: p.x, y: ground, z: p.z, timer: 8 });
+      }
     }
-    this.audio.playPuzzleSuccess();
+
+    for (let i = this.hostDeploys.length - 1; i >= 0; i--) {
+      const d = this.hostDeploys[i];
+      d.timer -= dt;
+      if (d.timer <= 0) {
+        this.hostDeploys.splice(i, 1);
+        continue;
+      }
+      if (d.kind !== 'tesla') continue;
+      d.tick -= dt;
+      if (d.tick > 0) continue;
+      let best: HostMonster | null = null;
+      let bestD = 7;
+      for (const m of this.hostMonsters) {
+        const dist = Math.hypot(m.x - d.x, m.z - d.z);
+        if (dist < bestD && m.stunTimer < 0.4) {
+          best = m;
+          bestD = dist;
+        }
+      }
+      if (best) {
+        d.tick = 1.5;
+        best.stunTimer = Math.max(best.stunTimer, 1.7);
+        this.emitFxAll('zap', [best.x, best.y + 1.2, best.z]);
+      }
+    }
+
+    for (const p of this.hostPlayers.values()) {
+      p.cloak = Math.max(0, p.cloak - dt);
+      p.haste = Math.max(0, p.haste - dt);
+      if (p.shield <= 0) continue;
+      p.shield = Math.max(0, p.shield - dt);
+      for (const m of this.hostMonsters) {
+        if (m.stunTimer <= 0 && Math.hypot(m.x - p.x, m.z - p.z) < 1.9) {
+          this.knockBack(m, p.x, p.z, 4);
+          m.stunTimer = 1.4;
+          this.emitFxAll('hit', [m.x, m.y + 1.2, m.z]);
+        }
+      }
+    }
   }
 
   // ==========================================================================
   // LOCAL VISUAL & AUDIO FX
   // ==========================================================================
   private playLocalFxEvent(
-    fx: 'scan' | 'emp' | 'spray' | 'weld' | 'shriek' | 'storm_horn' | 'storm_hit' | 'puzzle_ok' | 'stalker_lock',
+    fx: FxKind,
     pos: [number, number, number]
   ): void {
     switch (fx) {
@@ -858,6 +1149,44 @@ export class GameApp {
         break;
       case 'puzzle_ok':
         this.audio.playPuzzleSuccess();
+        break;
+      case 'blink':
+        this.audio.playBlink();
+        this.spawnExpandSphere(pos, 0x7fc4e6, 2.4, 0.4);
+        break;
+      case 'charge':
+        this.audio.playWelderSpark();
+        this.spawnExpandSphere(pos, 0xffa24a, 7, 0.7);
+        break;
+      case 'cloak':
+        this.audio.playCloak();
+        this.spawnExpandSphere(pos, 0x9be0a8, 5, 0.9);
+        break;
+      case 'rewind':
+        this.audio.playRewind();
+        this.spawnExpandSphere(pos, 0xffd070, 3, 0.6);
+        break;
+      case 'shield':
+        this.audio.playShield();
+        this.spawnExpandSphere(pos, 0xff8a6a, 2.6, 0.5);
+        break;
+      case 'zap':
+        this.audio.playZap();
+        this.spawnExpandSphere(pos, 0x9fd8ff, 1.5, 0.25);
+        break;
+      case 'hit':
+        this.audio.playHit();
+        this.spawnExpandSphere(pos, 0xffc98a, 1.3, 0.22);
+        break;
+      case 'bang':
+        this.audio.playBang();
+        this.spawnExpandSphere(pos, 0xffb050, 2.6, 0.5);
+        break;
+      case 'ignite':
+        this.audio.playIgnite();
+        break;
+      case 'pickup':
+        this.audio.playPickup();
         break;
     }
   }
@@ -925,7 +1254,11 @@ export class GameApp {
 
     if (!this.activeStage) return;
 
-    if (this.phase === 'playing') {
+    if (this.paused && this.input.consumePress('Escape') && this.ui.pauseAge() > 250) this.closePause();
+
+    // Solo really stops; with a crew the world goes on without you
+    const frozen = this.paused && this.peer.mode === 'solo';
+    if (this.phase === 'playing' && !frozen) {
       this.updateLocalPlayerControls(dt, timeSec);
       if (this.isHostAuthority()) {
         this.updateHostSimulation(dt, timeSec);
@@ -946,10 +1279,14 @@ export class GameApp {
     const me = this.getMySnapshotPlayer();
     if (!me || !this.activeStage) return;
 
-    // Handle Escape to close open modal
-    if (this.input.consumePress('Escape') && this.ui.isModalOrChatOpen()) {
-      this.ui.closeModal();
-      this.ui.toggleChatInput(false);
+    // Esc closes whatever is open; with nothing open it opens the pause menu
+    if (!this.paused && this.input.consumePress('Escape')) {
+      if (this.ui.isModalOrChatOpen()) {
+        this.ui.toggleChatInput(false);
+        this.ui.closeModal();
+      } else {
+        this.openPause();
+      }
       return;
     }
 
@@ -988,35 +1325,16 @@ export class GameApp {
           label: 'Cek titik ini'
         });
       }
-      if (this.input.consumePress('KeyQ') && this.gadgetCooldown <= 0 && !me.downed) {
-        const meta = ROLE_META[me.role];
-        if (me.battery >= meta.batteryCost) {
-          this.gadgetCooldown = meta.cooldownSec;
-          this.peer.sendToHost({
-            type: 'GADGET_TRIGGER',
-            isBackup: false,
-            origin: [this.localPos.x, this.localPos.y + 1.2, this.localPos.z],
-            dir: [-Math.sin(this.input.yaw), 0, -Math.cos(this.input.yaw)]
-          });
-        } else {
-          this.audio.playPingBeep(true);
-        }
-      }
-      if (this.input.consumePress('KeyR') && me.backupTool !== 'none' && this.backupCooldown <= 0 && !me.downed) {
-        if (me.battery >= 8) {
-          this.backupCooldown = 11;
-          this.peer.sendToHost({
-            type: 'GADGET_TRIGGER',
-            isBackup: true,
-            origin: [this.localPos.x, this.localPos.y + 1.2, this.localPos.z],
-            dir: [-Math.sin(this.input.yaw), 0, -Math.cos(this.input.yaw)]
-          });
-        }
+      if (!me.downed) {
+        if (this.input.consumePress('KeyQ')) this.castSkill(0, me);
+        if (this.input.consumePress('KeyR')) this.castSkill(1, me);
+        this.updateHotbar(me);
       }
     }
+    this.updatePendingUse(dt, me);
 
-    if (this.gadgetCooldown > 0) this.gadgetCooldown = Math.max(0, this.gadgetCooldown - dt);
-    if (this.backupCooldown > 0) this.backupCooldown = Math.max(0, this.backupCooldown - dt);
+    this.skillCooldown[0] = Math.max(0, this.skillCooldown[0] - dt);
+    this.skillCooldown[1] = Math.max(0, this.skillCooldown[1] - dt);
 
     // Movement & Stamina
     let fwd = 0;
@@ -1030,13 +1348,13 @@ export class GameApp {
     const wantsSprint = !me.downed && !crouching && (this.input.isDown('ShiftLeft') || this.input.isDown('ShiftRight')) && (fwd !== 0 || strafe !== 0);
     const sprinting = wantsSprint && this.localStamina > 2;
 
-    if (sprinting) {
+    if (sprinting && me.haste <= 0) {
       this.localStamina = Math.max(0, this.localStamina - 24 * dt);
     } else {
       this.localStamina = Math.min(this.localMaxStamina, this.localStamina + 17 * dt);
     }
 
-    const speed = me.downed ? 0.55 : sprinting ? 5.65 : crouching ? 1.65 : 3.35;
+    const speed = (me.downed ? 0.55 : sprinting ? 5.65 : crouching ? 1.65 : 3.35) * (me.haste > 0 && !me.downed ? 1.18 : 1);
     let noiseRadius = 0;
     let movedDist = 0;
 
@@ -1065,16 +1383,54 @@ export class GameApp {
       noiseRadius = sprinting ? 15.5 : crouching ? 1.5 : 6.2;
     }
 
-    const ground = this.physics.getGroundInfo(this.localPos.x, this.localPos.z);
-    if (ground.surface === 'metal' && sprinting) {
+    // Gravity & jump. Jumping just after leaving a ledge or just before landing still counts.
+    const ground = this.physics.getGroundInfo(this.localPos.x, this.localPos.z, this.localPos.y);
+    if (ground.surface === 'metal' && sprinting && this.grounded) {
       // Sprinting across Lembah Suspension Bridge is extra loud!
       noiseRadius = 24;
     }
-    this.localPos.y += (ground.y - this.localPos.y) * Math.min(1, dt * 14);
+    this.coyote = this.grounded ? 0.1 : Math.max(0, this.coyote - dt);
+    this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
+    if (!this.input.uiBlocking && this.input.consumePress('Space')) this.jumpBuffer = 0.12;
+    const jumpCost = me.haste > 0 ? 0 : 9;
+    if (this.jumpBuffer > 0 && this.coyote > 0 && !me.downed && this.localStamina >= jumpCost) {
+      this.velY = JUMP_SPEED;
+      this.grounded = false;
+      this.coyote = 0;
+      this.jumpBuffer = 0;
+      this.localStamina = Math.max(0, this.localStamina - jumpCost);
+      this.audio.playJump();
+    }
+    if (this.grounded) {
+      if (this.localPos.y - ground.y > 0.4) {
+        this.grounded = false;
+        this.velY = 0;
+      } else {
+        this.localPos.y += (ground.y - this.localPos.y) * Math.min(1, dt * 14);
+      }
+    }
+    if (!this.grounded) {
+      this.velY -= GRAVITY * dt;
+      this.localPos.y += this.velY * dt;
+      if (this.velY <= 0 && this.localPos.y <= ground.y) {
+        const hard = this.velY < -7;
+        this.localPos.y = ground.y;
+        this.grounded = true;
+        this.viewModel?.land(-this.velY * 0.011);
+        this.audio.playLand(hard);
+        noiseRadius = Math.max(noiseRadius, hard ? 14 : 8);
+        this.velY = 0;
+      }
+    }
+    this.moveSpeed += ((movedDist > 0 ? movedDist / Math.max(dt, 0.001) : 0) - this.moveSpeed) * Math.min(1, dt * 12);
+
+    // Trail for the archivist's rewind
+    this.history.push({ t: timeSec, x: this.localPos.x, y: this.localPos.y, z: this.localPos.z, hp: me.hp });
+    while (this.history.length > 1 && timeSec - this.history[1].t > REWIND_SECONDS) this.history.shift();
 
     // Footstep Audio & Camera Head-Bob
     let bobY = 0;
-    if (movedDist > 0.002 && !me.downed) {
+    if (movedDist > 0.002 && !me.downed && this.grounded) {
       this.stepAccum += movedDist;
       bobY = Math.sin(this.stepAccum * 3.4) * (sprinting ? 0.065 : 0.035);
       const stride = sprinting ? 2.1 : 1.75;
@@ -1085,7 +1441,7 @@ export class GameApp {
     }
 
     // Position Camera & Local Helmet Flashlight
-    const eyeH = me.downed ? 0.62 : crouching ? 1.05 : 1.64;
+    const eyeH = me.downed ? 0.62 : crouching ? 1.08 : 1.72;
     this.view.camera.position.set(this.localPos.x, this.localPos.y + eyeH + bobY, this.localPos.z);
     this.view.camera.rotation.order = 'YXZ';
     this.view.camera.rotation.y = this.input.yaw;
@@ -1096,14 +1452,25 @@ export class GameApp {
     const beamOn = this.localFlashlight && me.battery > 0.1 && !me.downed;
 
     const lookDir = new THREE.Vector3(0, 0, -1).applyEuler(this.view.camera.rotation);
-    // Held at the right shoulder so shadows separate from the objects that cast them
-    const side = new THREE.Vector3(0.24, -0.2, 0.05).applyEuler(this.view.camera.rotation);
+    // Helmet lamp: off-axis so shadows separate from what casts them, and clear of the hands
+    const side = new THREE.Vector3(-0.12, 0.12, 0).applyEuler(this.view.camera.rotation);
     this.localSpot.position.copy(this.view.camera.position).add(side);
     this.localSpotTarget.position.copy(this.view.camera.position).addScaledVector(lookDir, 12);
     this.localSpot.intensity = beamOn ? FLASHLIGHT_INTENSITY : 0;
     this.localSpot.shadow.autoUpdate = beamOn;
     this.visorGlow.position.copy(this.view.camera.position);
     this.visorGlow.color.setHex(me.downed ? 0xff5038 : 0xffd9b0);
+
+    this.viewModel?.setItem(this.heldItem(me));
+    this.viewModel?.setCarry(this.carriedPart(me));
+    this.viewModel?.update(dt, this.view.camera, {
+      yaw: this.input.yaw,
+      pitch: this.input.pitch,
+      speed: this.moveSpeed,
+      airborne: !this.grounded,
+      torchOn: beamOn,
+      hidden: me.downed
+    });
 
     // Check Interaction / Teammate Revive Target
     const { promptText, holdPct } = this.handleLocalInteraction(dt, me, lookDir);
@@ -1119,20 +1486,160 @@ export class GameApp {
       flashlightOn: beamOn,
       crouching,
       sprinting,
-      noiseRadius: this.holdProgress > 0 ? Math.max(noiseRadius, 9) : noiseRadius
+      noiseRadius: this.holdProgress > 0 ? Math.max(noiseRadius, 9) : noiseRadius,
+      held: this.heldItem(me)
     });
 
-    this.ui.updateHUD(
-      me,
-      (this.localStamina / this.localMaxStamina) * 100,
-      this.gadgetCooldown,
-      this.backupCooldown,
-      this.latestSnapshot,
-      promptText,
-      holdPct
-    );
+    // New items announce themselves
+    const count = me.inv.reduce((n, st) => n + (st ? (st.id === 'crowbar' ? 1 : st.n) : 0), 0);
+    if (this.invCount >= 0 && count > this.invCount) this.audio.playPickup();
+    this.invCount = count;
 
-    void timeSec;
+    this.ui.updateHUD({
+      me,
+      staminaPct: (this.localStamina / this.localMaxStamina) * 100,
+      skillCooldown: this.skillCooldown,
+      selectedSlot: this.selectedSlot,
+      snapshot: this.latestSnapshot,
+      promptText,
+      holdPct,
+      needsClick: !this.input.locked && !this.input.uiBlocking
+    });
+  }
+
+  // ==========================================================================
+  // LOCAL HANDS: HOTBAR, ITEM USE, SKILLS
+  // ==========================================================================
+  private heldItem(me: PlayerNetState): ItemId | null {
+    return this.selectedSlot > 0 ? (me.inv[this.selectedSlot - 1]?.id ?? null) : null;
+  }
+
+  private carriedPart(me: PlayerNetState): CarryId | null {
+    const f = this.latestSnapshot.flags;
+    if (f.carrier !== me.id) return null;
+    if (f.coreTaken && !f.coreInstalled) return 'core';
+    if (f.coolantReady) return 'coolant';
+    if (f.coilTaken) return 'coil';
+    if (f.hasKeycard) return 'keycard';
+    return null;
+  }
+
+  private selectSlot(slot: number): void {
+    if (slot === this.selectedSlot || this.pendingUse) return;
+    this.lastSlot = this.selectedSlot;
+    this.selectedSlot = slot;
+    this.audio.playSwap();
+  }
+
+  private updateHotbar(me: PlayerNetState): void {
+    for (let i = 0; i <= INVENTORY_SLOTS; i++) {
+      if (this.input.consumePress(`Digit${i + 1}`)) this.selectSlot(i);
+    }
+    const w = this.input.consumeWheel();
+    if (w !== 0) {
+      // Scrolling skips empty slots
+      let s = this.selectedSlot;
+      for (let k = 0; k <= INVENTORY_SLOTS; k++) {
+        s = (s + Math.sign(w) + INVENTORY_SLOTS + 1) % (INVENTORY_SLOTS + 1);
+        if (s === 0 || me.inv[s - 1]) break;
+      }
+      this.selectSlot(s);
+    }
+    if (this.input.consumePress('KeyX')) this.selectSlot(this.lastSlot);
+
+    const id = this.heldItem(me);
+    if (this.input.consumePress('KeyG') && id && !this.pendingUse) {
+      const dir = this.aimDir();
+      this.peer.sendToHost({ type: 'DROP_ITEM', slot: this.selectedSlot - 1, dir: [dir.x, dir.y, dir.z] });
+      this.audio.playThrow();
+    }
+    if (this.input.consumePress('Mouse0')) {
+      if (this.selectedSlot === 0) {
+        if (me.battery > 0.5) {
+          this.localFlashlight = !this.localFlashlight;
+          this.audio.playFlashlight(this.localFlashlight);
+        }
+      } else if (id && !this.pendingUse && this.useLock <= 0 && !this.viewModel?.busy) {
+        this.beginUse(id, me);
+      }
+    }
+  }
+
+  private beginUse(id: ItemId, me: PlayerNetState): void {
+    // Do not waste supplies that would have no effect
+    const pointless = (id === 'medkit' && me.hp >= 100) || (id === 'battery' && me.battery >= me.maxBattery - 2);
+    if (pointless) {
+      this.audio.playPingBeep(true);
+      this.ui.toast(id === 'medkit' ? 'Nyawamu masih penuh' : 'Bateraimu masih penuh');
+      return;
+    }
+    const style = ITEMS[id].style;
+    this.pendingUse = { slot: this.selectedSlot - 1, id, t: USE_TIMING[style].hit };
+    this.useLock = USE_TIMING[style].total;
+    this.viewModel?.playUse(id);
+    if (style === 'drink') this.audio.playDrink();
+    else if (style === 'apply') this.audio.playApply();
+    else this.audio.playThrow();
+  }
+
+  private aimDir(): THREE.Vector3 {
+    return new THREE.Vector3(0, 0, -1).applyEuler(this.view.camera.rotation);
+  }
+
+  private updatePendingUse(dt: number, me: PlayerNetState): void {
+    this.useLock = Math.max(0, this.useLock - dt);
+    const u = this.pendingUse;
+    if (!u) return;
+    if (me.downed || me.inv[u.slot]?.id !== u.id) {
+      this.pendingUse = null;
+      return;
+    }
+    u.t -= dt;
+    if (u.t > 0) return;
+    this.pendingUse = null;
+    const c = this.view.camera.position;
+    const d = this.aimDir();
+    this.peer.sendToHost({ type: 'USE_ITEM', slot: u.slot, origin: [c.x, c.y - 0.1, c.z], dir: [d.x, d.y, d.z] });
+    if (u.id === 'crystal') this.skillCooldown = [0, 0];
+    if (u.id === 'jamu' || u.id === 'kopi') this.localStamina = this.localMaxStamina;
+  }
+
+  private castSkill(slot: 0 | 1, me: PlayerNetState): void {
+    const skill = ROLE_META[me.role].skills[slot];
+    if (this.skillCooldown[slot] > 0) return;
+    if (me.battery < skill.batteryCost) {
+      this.audio.playPingBeep(true);
+      this.ui.toast('Baterai tidak cukup');
+      return;
+    }
+    this.skillCooldown[slot] = skill.cooldownSec;
+    this.viewModel?.playSkill();
+    const from: [number, number, number] = [this.localPos.x, this.localPos.y + 1.2, this.localPos.z];
+    let value: number | undefined;
+
+    if (skill.id === 'blink') {
+      const dx = -Math.sin(this.input.yaw);
+      const dz = -Math.cos(this.input.yaw);
+      for (let i = 0; i < 20; i++) {
+        const mv = this.physics.resolveMove(this.localPos.x, this.localPos.z, this.localPos.x + dx * 0.4, this.localPos.z + dz * 0.4, this.localPos.y, 0.38);
+        this.localPos.x = mv.x;
+        this.localPos.z = mv.z;
+        const g = this.physics.getGroundInfo(mv.x, mv.z, this.localPos.y).y;
+        if (g > this.localPos.y) this.localPos.y = g;
+      }
+      this.velY = Math.max(0, this.velY);
+      this.scanPulse = Math.max(this.scanPulse, 0.55);
+    } else if (skill.id === 'rewind') {
+      const past = this.history[0];
+      if (past) {
+        this.localPos.set(past.x, past.y, past.z);
+        this.velY = 0;
+        value = past.hp;
+        this.history = [];
+      }
+      this.scanPulse = Math.max(this.scanPulse, 0.7);
+    }
+    this.peer.sendToHost({ type: 'SKILL_TRIGGER', slot, origin: from, yaw: this.input.yaw, value });
   }
 
   private handleLocalInteraction(
@@ -1167,7 +1674,27 @@ export class GameApp {
       }
     }
 
-    // 2. Check Stage Interactables
+    // 2. Items lying around that were dropped or spilled from a crate
+    let drop: DropState | null = null;
+    let dropScore = 0.6;
+    for (const d of this.latestSnapshot.drops) {
+      const v = new THREE.Vector3(d.x, d.y + 0.4, d.z).sub(this.view.camera.position);
+      const dist = v.length();
+      if (dist > 2.6) continue;
+      const aim = v.dot(lookDir) / Math.max(0.01, dist);
+      if (aim > dropScore) {
+        dropScore = aim;
+        drop = d;
+      }
+    }
+    if (drop) {
+      const def = ITEMS[drop.item];
+      if (!canTake(me.inv, drop.item)) return { promptText: '[Terkunci — Tas penuh, jatuhkan item dengan G]', holdPct: 0 };
+      if (this.input.consumePress('KeyE')) this.peer.sendToHost({ type: 'TAKE_DROP', dropId: drop.id });
+      return { promptText: `[E] Ambil ${def.name}${drop.n > 1 && drop.item !== 'crowbar' ? ` (${drop.n})` : ''}`, holdPct: 0 };
+    }
+
+    // 3. Check Stage Interactables
     let bestItem: InteractableItem | null = null;
     let bestPrompt: string | null = null;
     let bestScore = Infinity;
@@ -1298,7 +1825,9 @@ export class GameApp {
 
     // Simulate Monsters
     const ambientBright = this.activeStage.ambientBright(timeSec, this.hostFlags);
-    simulateHostMonsters(dt, this.hostMonsters, players, this.hostDecoys, this.physics, ambientBright, {
+    this.updateHostWorldItems(dt);
+    const flares = this.hostDeploys.filter((d) => d.kind === 'flare');
+    simulateHostMonsters(dt, this.hostMonsters, players, this.hostDecoys, this.physics, ambientBright, flares, {
       onDamagePlayer: (pid, hpL, batL, stabL) => helpers.damagePlayer(pid, hpL, batL, stabL),
       onFx: (fx, pos) => helpers.emitFx(fx, pos),
       onMimicRadio: (fakeSender, text) => this.hostBroadcastRadio(fakeSender, text, false, true)
@@ -1341,7 +1870,7 @@ export class GameApp {
       const snapshot: WorldSnapshot = {
         tick: this.hostTick,
         stageIndex: this.selectedStage,
-        players: players.map((p) => ({ ...p })),
+        players: players.map((p) => ({ ...p, inv: cloneInventory(p.inv) })),
         monsters: monstersNet,
         flags: { ...this.hostFlags },
         objectiveText: stStatus.objective,
@@ -1349,7 +1878,10 @@ export class GameApp {
         alertBanner: stStatus.alertBanner,
         stormTimer: stStatus.stormTimer,
         portalCharge: stStatus.portalCharge,
-        decoys: this.hostDecoys.map((d) => ({ ...d }))
+        decoys: this.hostDecoys.map((d) => ({ ...d })),
+        deploys: this.hostDeploys.map(({ id, kind, x, y, z, timer }) => ({ id, kind, x, y, z, timer })),
+        projectiles: this.hostProjectiles.map(({ id, item, x, y, z }) => ({ id, item, x, y, z })),
+        drops: this.hostDrops.map((d) => ({ ...d }))
       };
 
       this.latestSnapshot = snapshot;
@@ -1396,6 +1928,8 @@ export class GameApp {
         p.flashlightOn,
         (p.battery / p.maxBattery) * 100
       );
+      setHeldItem(rig, p.held);
+      setStatusFx(rig, timeSec, p.shield > 0, p.cloak > 0);
     }
     for (const [id, rig] of this.remoteAvatars.entries()) {
       if (!seenPlayers.has(id)) {
@@ -1426,20 +1960,59 @@ export class GameApp {
       }
     }
 
-    // 3. Audio Decoy Beacons
-    while (this.decoyMeshes.length < snap.decoys.length) {
-      const dm = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.035, 10, 32), createGlowMaterial(0xffc861, 3));
-      this.fxGroup.add(dm);
-      this.decoyMeshes.push(dm);
+    // 3. Thrown items, drops, deployables and lures
+    const live = new Set<string>();
+    const prop = (id: string, make: () => THREE.Object3D): THREE.Object3D => {
+      live.add(id);
+      let m = this.propMeshes.get(id);
+      if (!m) {
+        m = make();
+        this.propMeshes.set(id, m);
+        this.fxGroup.add(m);
+      }
+      return m;
+    };
+    for (const p of snap.projectiles) {
+      const fresh = !this.propMeshes.has(p.id);
+      const m = prop(p.id, () => buildItemModel(p.item));
+      if (fresh) m.position.set(p.x, p.y, p.z);
+      m.position.lerp(new THREE.Vector3(p.x, p.y, p.z), Math.min(1, dt * 18));
+      m.rotation.x += dt * 13;
+      m.rotation.z += dt * 5;
     }
-    while (this.decoyMeshes.length > snap.decoys.length) {
-      const old = this.decoyMeshes.pop()!;
-      this.fxGroup.remove(old);
+    for (const d of snap.drops) {
+      const m = prop(d.id, () => buildPickup(d.item, ITEMS[d.item].css));
+      m.position.set(d.x, d.y, d.z);
+      animatePickup(m, timeSec);
     }
-    snap.decoys.forEach((d, idx) => {
-      this.decoyMeshes[idx].position.set(d.x, d.y + 0.5, d.z);
-      this.decoyMeshes[idx].rotation.y = timeSec * 5;
+    for (const d of snap.deploys) {
+      const m = prop(d.id, () => buildDeployVisual(d.kind));
+      m.position.set(d.x, d.y, d.z);
+      m.userData.update?.(timeSec, d.timer);
+    }
+    this.propLights.forEach((l, i) => {
+      const d = snap.deploys[i];
+      if (!d) {
+        l.intensity = 0;
+        return;
+      }
+      const flare = d.kind === 'flare';
+      l.position.set(d.x, d.y + (flare ? 0.7 : 1.5), d.z);
+      l.color.setHex(flare ? 0xff4a26 : 0x9fd0ff);
+      l.intensity = (flare ? 46 : 14) * Math.min(1, d.timer / 3) * (0.86 + 0.14 * Math.sin(timeSec * 33 + i));
     });
+    snap.decoys.forEach((d) => {
+      const m = prop(`lure:${d.kind}:${d.x.toFixed(2)}:${d.z.toFixed(2)}`, () => buildDeployVisual(d.kind));
+      m.position.set(d.x, d.y, d.z);
+      m.rotation.y = d.yaw;
+      m.userData.update?.(timeSec, d.timer);
+    });
+    for (const [id, m] of this.propMeshes) {
+      if (live.has(id)) continue;
+      this.fxGroup.remove(m);
+      m.traverse((o) => (o as THREE.Mesh).isMesh && (o as THREE.Mesh).geometry.dispose());
+      this.propMeshes.delete(id);
+    }
 
     // 4. Expanding FX Spheres
     for (let i = this.transientSpheres.length - 1; i >= 0; i--) {

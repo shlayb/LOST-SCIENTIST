@@ -95,7 +95,11 @@ export class PhysicsWorld {
     }
   }
 
-  getGroundInfo(x: number, z: number): { y: number; surface: 'concrete' | 'dirt' | 'metal' } {
+  /**
+   * Highest walkable surface at a point. With feetY given, only surfaces the player could step onto
+   * count (floors and the tops of low objects), so walking under or beside a ledge does not lift them.
+   */
+  getGroundInfo(x: number, z: number, feetY = Infinity): { y: number; surface: 'concrete' | 'dirt' | 'metal' } {
     let bestY = 0;
     let surface = this.defaultSurface;
     for (const f of this.floors) {
@@ -109,9 +113,19 @@ export class PhysicsWorld {
           const t = (x - f.minX) / Math.max(0.01, f.maxX - f.minX);
           h = f.yStart + (f.yEnd - f.yStart) * t;
         }
-        if (h >= bestY - 2.5) {
+        if (h >= bestY && h <= feetY + 0.6) {
           bestY = h;
           surface = f.surface;
+        }
+      }
+    }
+    if (feetY !== Infinity) {
+      const r = 0.2;
+      for (const b of this.colliders) {
+        if (!b.enabled || b.maxY <= bestY || b.maxY > feetY + 0.36) continue;
+        if (x + r > b.minX && x - r < b.maxX && z + r > b.minZ && z - r < b.maxZ) {
+          bestY = b.maxY;
+          surface = 'concrete';
         }
       }
     }

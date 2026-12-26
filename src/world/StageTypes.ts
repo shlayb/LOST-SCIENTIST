@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { HostMonster } from '../entities/MonsterAI';
-import { PlayerNetState } from '../net/protocol';
+import type { ItemId } from '../items/ItemDefs';
+import { FxKind, PlayerNetState } from '../net/protocol';
 import { Builder } from '../render/Builder';
 import { MAT } from '../render/Landmarks';
 import { createGlowMaterial, createSurfaceMaterial } from '../render/SurfaceMaterial';
 
-export type ModalKind = 'cctv' | 'reagent' | 'ending' | 'crate';
+export type ModalKind = 'cctv' | 'reagent' | 'ending';
 
 export interface InteractableItem {
   id: string;
@@ -18,6 +19,8 @@ export interface InteractableItem {
   fastRole?: 'engineer' | 'archivist';
   modalType?: ModalKind;
   logId?: number;
+  /** Set when interacting puts an item into the player's inventory. */
+  pickup?: ItemId;
   isObjectiveTarget?: boolean;
   mesh: THREE.Object3D;
   getPrompt: (flags: Record<string, boolean | number | string>, localPlayer: PlayerNetState) => string | null;
@@ -26,7 +29,7 @@ export interface InteractableItem {
 export interface HostStageHelpers {
   playerCount: number;
   broadcastRadio: (sender: string, text: string, isSystem?: boolean) => void;
-  emitFx: (fx: 'scan' | 'emp' | 'spray' | 'weld' | 'shriek' | 'storm_horn' | 'storm_hit' | 'puzzle_ok' | 'stalker_lock', pos: [number, number, number]) => void;
+  emitFx: (fx: FxKind, pos: [number, number, number]) => void;
   collectLog: (logId: number) => void;
   advanceToStage: (nextStage: number) => void;
   triggerEnding: (ending: 'A' | 'B' | 'C') => void;
@@ -135,35 +138,26 @@ export function makeLogTabletProp(): THREE.Group {
   return g;
 }
 
-export function makeBatteryCellProp(): THREE.Group {
-  const b = new Builder();
-  const metal = MAT.metal();
-  b.rbox(0.42, 0.1, 0.3, 0.03, MAT.darkMetal(), 0, 0.05, 0);
-  for (const x of [-0.1, 0.1]) {
-    b.cyl(0.085, 0.085, 0.08, metal, x, 0.14, 0, {}, 16);
-    b.cyl(0.085, 0.085, 0.08, metal, x, 0.44, 0, {}, 16);
-    b.cyl(0.035, 0.035, 0.04, metal, x, 0.5, 0, {}, 12);
-  }
-  b.tube([[-0.16, 0.46, 0], [-0.14, 0.6, 0], [0.14, 0.6, 0], [0.16, 0.46, 0]], 0.014, MAT.iron(), 14);
-  const g = b.build();
-  const cell = createGlowMaterial(0x9be08a, 2);
-  for (const x of [-0.1, 0.1]) g.add(lightMesh(new THREE.CylinderGeometry(0.07, 0.07, 0.24, 16), cell, x, 0.29, 0));
-  return g;
-}
-
+/** Emergency crate; userData.lid swings open once it has been searched. */
 export function makeCrateProp(): THREE.Group {
   const b = new Builder();
+  const l = new Builder();
   const body = createSurfaceMaterial({ texture: 'metal', tile: 1.4, color: 0x6f7a5a, metalness: 0.3 });
   b.rbox(1.3, 0.56, 0.8, 0.05, body, 0, 0.32, 0);
-  b.rbox(1.34, 0.18, 0.84, 0.05, body, 0, 0.69, 0);
+  b.box(1.16, 0.02, 0.66, MAT.iron(), 0, 0.605, 0);
+  l.rbox(1.34, 0.18, 0.84, 0.05, body, 0, 0.09, 0.4);
   for (const x of [-0.45, 0.45]) {
-    b.rbox(0.12, 0.8, 0.87, 0.03, MAT.darkMetal(), x, 0.4, 0);
-    b.rbox(0.14, 0.13, 0.05, 0.02, MAT.metal(), x, 0.6, 0.45);
+    b.rbox(0.12, 0.6, 0.87, 0.03, MAT.darkMetal(), x, 0.3, 0);
+    l.rbox(0.12, 0.2, 0.87, 0.03, MAT.darkMetal(), x, 0.1, 0.4);
+    l.rbox(0.14, 0.13, 0.05, 0.02, MAT.metal(), x, 0, 0.85);
   }
   b.box(0.66, 0.16, 0.02, MAT.hazard(), 0, 0.32, 0.405);
   for (const s of [-1, 1]) b.tube([[s * 0.65, 0.5, -0.16], [s * 0.76, 0.45, -0.12], [s * 0.76, 0.45, 0.12], [s * 0.65, 0.5, 0.16]], 0.02, MAT.iron(), 10);
   const g = b.build();
-  g.add(lightMesh(new THREE.BoxGeometry(0.3, 0.025, 0.02), createGlowMaterial(0xffb75c, 2.6), 0, 0.6, 0.425));
+  const lid = l.build();
+  lid.position.set(0, 0.6, -0.4);
+  g.add(lid, lightMesh(new THREE.BoxGeometry(0.3, 0.025, 0.02), createGlowMaterial(0xffb75c, 2.6), 0, 0.5, 0.425));
+  g.userData.lid = lid;
   return g;
 }
 

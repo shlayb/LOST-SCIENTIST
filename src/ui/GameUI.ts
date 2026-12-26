@@ -3,7 +3,6 @@ import { MOODS, STAGE_MOOD } from '../render/Atmosphere';
 import { SaveData } from '../core/SaveManager';
 import {
   ALL_ROLES,
-  BackupToolType,
   LobbyPlayerInfo,
   MonsterNetState,
   PlayerNetState,
@@ -12,6 +11,9 @@ import {
   WorldSnapshot
 } from '../net/protocol';
 import { ENDING_SCRIPTS, LORE_LOGS, PROLOGUE, STAGE_TITLES } from '../world/LoreLogsData';
+import { INVENTORY_SLOTS, ITEMS } from '../items/ItemDefs';
+import type { GameArt } from '../render/Icons';
+import { GLYPH, SKILL_GLYPH } from './glyphs';
 import { ModalKind } from '../world/StageTypes';
 
 export function escapeHtml(text: string): string {
@@ -19,12 +21,6 @@ export function escapeHtml(text: string): string {
 }
 
 const GRAPHICS_LABEL: Record<GraphicsQuality, string> = { auto: 'Otomatis', high: 'Tinggi', light: 'Ringan' };
-const BACKUP_LABEL: Record<BackupToolType, string> = {
-  none: '',
-  mini_emp: 'Mini-EMP',
-  portable_scanner: 'Mini-Scanner',
-  med_spray: 'Med-Spray'
-};
 const REAGENT_LABEL: Record<string, string> = { CYAN: 'Sian-Lumut', SULFUR: 'Sulfur-Merapi', VIOLET: 'Isotop-Ungu' };
 
 const key = (k: string) => `<kbd>${k}</kbd>`;
@@ -39,9 +35,24 @@ function parsePrompt(raw: string): { cap: string; hold: boolean; locked: boolean
   return { cap: '', hold: false, locked: false, text };
 }
 
+export type SettingsPatch = Partial<Pick<SaveData, 'graphics' | 'sensitivity' | 'volume' | 'fov'>>;
+
+export interface HudState {
+  me: PlayerNetState;
+  staminaPct: number;
+  skillCooldown: [number, number];
+  selectedSlot: number;
+  snapshot: WorldSnapshot;
+  promptText: string | null;
+  holdPct: number;
+  /** The cursor is free although the game expects to own it. */
+  needsClick: boolean;
+}
+
 export interface UICallbacks {
   onNameChange: (name: string) => void;
-  onGraphicsChange: (quality: GraphicsQuality) => void;
+  onSettings: (patch: SettingsPatch) => void;
+  onResume: () => void;
   onHostCreate: () => void;
   onClientJoin: (code: string) => void;
   onStartSolo: () => void;
@@ -51,7 +62,6 @@ export interface UICallbacks {
   onLeaveLobby: () => void;
   onPrologueContinue: () => void;
   onModalSubmit: (targetId: string, value: string) => void;
-  onSelectBackupTool: (tool: BackupToolType) => void;
   onCloseModal: () => void;
   onSendChat: (text: string) => void;
   onRetryStage: () => void;
@@ -70,6 +80,10 @@ export class GameUI {
   private radioHistory: { sender: string; text: string; isMimic?: boolean; isSystem?: boolean; at: number }[] = [];
   private lastHtml: Record<string, string> = {};
   private latestFlags: WorldSnapshot['flags'] | null = null;
+  private art: GameArt | null = null;
+  private pauseEl: HTMLElement | null = null;
+  private pausedAt = 0;
+  private lastInv: string[] = [];
   private merapiDeg = 0;
   private merapiVisible = true;
 
@@ -82,25 +96,44 @@ export class GameUI {
     this.markersLayer = markersLayer;
     this.cracksOverlay = cracksOverlay;
     this.cb = cb;
+    window.addEventListener('resize', () => this.fitHud());
+  }
+
+  /** The HUD is laid out for 1280x720 and scales with the window, gently on large screens. */
+  private fitHud(): void {
+    const hud = document.getElementById('hud');
+    if (!hud) return;
+    const r = Math.min(window.innerWidth / 1280, window.innerHeight / 720);
+    hud.style.setProperty('zoom', String(r < 1 ? Math.max(0.5, r) : 1 + (r - 1) * 0.5));
   }
 
   isModalOrChatOpen(): boolean {
-    return this.activeScreen !== 'hud' || this.activeModal !== null || this.chatOpen;
+    return this.activeScreen !== 'hud' || this.activeModal !== null || this.chatOpen || this.pauseEl !== null;
+  }
+
+  setArt(art: GameArt): void {
+    this.art = art;
+  }
+
+  private portrait(role: ScientistRole): string {
+    return this.art ? `<img src="${this.art.portraits[role]}" alt="" draggable="false" />` : '';
   }
 
   // ==========================================================================
   // MAIN MENU
   // ==========================================================================
   showMainMenu(save: SaveData, errorMsg = ''): void {
+    this.hidePause();
     this.activeScreen = 'menu';
     this.activeModal = null;
     this.chatOpen = false;
+    this.radioHistory = [];
     this.markersLayer.innerHTML = '';
     this.cracksOverlay.classList.add('hidden');
 
     this.root.innerHTML = `
       <main class="screen title-screen">
-        <header class="title-block">
+        <header>
           <h1 class="game-title">Lost<br />Scientist</h1>
           <p class="game-sub">Bulaksumur 2345</p>
         </header>
@@ -108,24 +141,23 @@ export class GameUI {
         ${errorMsg ? `<p class="notice" role="alert">${escapeHtml(errorMsg)}</p>` : ''}
 
         <nav class="title-menu" aria-label="Menu utama">
-          <button id="btn-solo" class="menu-item"><span>Main sendiri</span></button>
-          <button id="btn-host" class="menu-item"><span>Buat ekspedisi</span><small>Co-op 2–5 pemain</small></button>
-          <form id="join-form" class="menu-join">
-            <label for="inp-code">Gabung dengan kode</label>
-            <div class="field-row">
-              <input id="inp-code" class="field" placeholder="UGM-XXXX" maxlength="8" autocomplete="off" spellcheck="false" />
-              <button id="btn-join" class="btn" type="submit">Gabung</button>
-            </div>
+          <button id="btn-solo" class="plate primary"><b>Main sendiri</b></button>
+          <button id="btn-host" class="plate"><b>Buat ekspedisi</b><small>2–5 pemain</small></button>
+          <form id="join-form" class="plate join">
+            <input id="inp-code" placeholder="Kode UGM-XXXX" maxlength="8" autocomplete="off" spellcheck="false" aria-label="Kode ruang" />
+            <button id="btn-join" type="submit">Gabung</button>
           </form>
-          <button id="btn-logs" class="menu-item minor"><span>Arsip</span><small>${save.collectedLogs.length} dari 10</small></button>
-          <button id="btn-controls" class="menu-item minor"><span>Kontrol</span></button>
-          <button id="btn-graphics" class="menu-item minor"><span>Grafik</span><small id="txt-graphics">${GRAPHICS_LABEL[save.graphics]}</small></button>
+          <div class="plate-row">
+            <button id="btn-settings" class="plate small"><b>Pengaturan</b></button>
+            <button id="btn-controls" class="plate small"><b>Kontrol</b></button>
+            <button id="btn-logs" class="plate small"><b>Arsip</b><small>${save.collectedLogs.length}/10</small></button>
+          </div>
         </nav>
 
-        <div class="title-foot">
-          <label for="inp-name">Namamu di radio</label>
-          <input id="inp-name" class="field" maxlength="14" value="${escapeHtml(save.playerName)}" autocomplete="off" spellcheck="false" />
-        </div>
+        <label class="callsign">
+          <span>Nama</span>
+          <input id="inp-name" maxlength="14" value="${escapeHtml(save.playerName)}" autocomplete="off" spellcheck="false" />
+        </label>
       </main>
     `;
 
@@ -155,29 +187,90 @@ export class GameUI {
     document.getElementById('btn-controls')!.addEventListener('click', () => {
       this.showMenuSheet(save, 'Kontrol', '', this.controlsList());
     });
+    document.getElementById('btn-settings')!.addEventListener('click', () => {
+      this.showMenuSheet(save, 'Pengaturan', '', this.settingsForm(save));
+      this.bindSettings(document.querySelector('.sheet-body')!, save);
+    });
+  }
 
-    let quality = save.graphics;
-    document.getElementById('btn-graphics')!.addEventListener('click', () => {
-      const order: GraphicsQuality[] = ['auto', 'high', 'light'];
-      quality = order[(order.indexOf(quality) + 1) % order.length];
-      save.graphics = quality;
-      document.getElementById('txt-graphics')!.textContent = GRAPHICS_LABEL[quality];
-      this.cb.onGraphicsChange(quality);
+  private settingsForm(save: SaveData): string {
+    const slider = (id: string, label: string, min: number, max: number, step: number, value: number) => `
+      <label class="setting">
+        <span>${label}</span>
+        <input type="range" data-set="${id}" min="${min}" max="${max}" step="${step}" value="${value}" />
+        <output></output>
+      </label>`;
+    return `
+      <div class="settings">
+        ${slider('sensitivity', 'Kecepatan mouse', 0.2, 3, 0.05, save.sensitivity)}
+        ${slider('fov', 'Luas pandang', 55, 95, 1, save.fov)}
+        ${slider('volume', 'Suara', 0, 1, 0.05, save.volume)}
+        <div class="setting">
+          <span>Grafik</span>
+          <div class="segmented" role="group" aria-label="Kualitas grafik">
+            ${(['auto', 'high', 'light'] as GraphicsQuality[]).map((q) => `<button data-graphics="${q}" aria-pressed="${save.graphics === q}">${GRAPHICS_LABEL[q]}</button>`).join('')}
+          </div>
+        </div>
+        <div class="setting">
+          <span>Layar penuh</span>
+          <div class="segmented"><button data-fullscreen aria-pressed="${Boolean(document.fullscreenElement)}">${document.fullscreenElement ? 'Aktif' : 'Nyalakan'}</button></div>
+        </div>
+      </div>`;
+  }
+
+  private bindSettings(host: Element, save: SaveData): void {
+    host.querySelectorAll<HTMLInputElement>('[data-set]').forEach((inp) => {
+      const id = inp.dataset.set as 'sensitivity' | 'fov' | 'volume';
+      const show = () => {
+        const v = Number(inp.value);
+        inp.style.setProperty('--fill', `${((v - Number(inp.min)) / (Number(inp.max) - Number(inp.min))) * 100}%`);
+        (inp.nextElementSibling as HTMLElement).textContent = id === 'volume' ? `${Math.round(v * 100)}` : id === 'fov' ? `${v}°` : v.toFixed(2);
+      };
+      show();
+      inp.addEventListener('input', () => {
+        show();
+        save[id] = Number(inp.value);
+        this.cb.onSettings({ [id]: Number(inp.value) });
+      });
+    });
+    host.querySelectorAll<HTMLElement>('[data-graphics]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const q = b.dataset.graphics as GraphicsQuality;
+        save.graphics = q;
+        host.querySelectorAll('[data-graphics]').forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
+        this.cb.onSettings({ graphics: q });
+      });
+    });
+    host.querySelector<HTMLElement>('[data-fullscreen]')?.addEventListener('click', async (e) => {
+      const b = e.currentTarget as HTMLElement;
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await document.documentElement.requestFullscreen();
+      } catch {
+        // Refused by the browser: the label below stays truthful
+      }
+      b.setAttribute('aria-pressed', String(Boolean(document.fullscreenElement)));
+      b.textContent = document.fullscreenElement ? 'Aktif' : 'Nyalakan';
     });
   }
 
   private controlsList(): string {
     const rows: [string, string][] = [
       [['W', 'A', 'S', 'D'].map(key).join(''), 'Jalan'],
+      [key('Spasi'), 'Loncat'],
       [key('Shift'), 'Lari. Berisik, dan memakai stamina'],
       [`${key('Ctrl')}${key('C')}`, 'Mengendap, hampir tanpa suara'],
-      [key('E'), 'Ambil, tahan untuk memperbaiki atau membangunkan rekan'],
+      [`${key('Q')}${key('R')}`, 'Dua skill khas karaktermu'],
+      [`${key('1')}–${key('5')}`, 'Pilih item. Scroll mouse juga bisa'],
+      [key('Klik kiri'), 'Pakai, lempar, atau pukul dengan item di tangan'],
+      [key('G'), 'Jatuhkan item'],
+      [key('E'), 'Ambil. Tahan untuk memperbaiki atau membangunkan rekan'],
       [key('F'), 'Senter'],
-      [key('Q'), 'Gadget kelasmu'],
-      [key('R'), 'Alat cadangan'],
+      [key('X'), 'Kembali ke item sebelumnya'],
       [key('V'), 'Tandai titik untuk tim'],
       [key('T'), 'Pesan radio'],
-      [key('Tab'), 'Arsip']
+      [key('Tab'), 'Arsip'],
+      [key('Esc'), 'Jeda']
     ];
     return `<dl class="controls">${rows.map(([k, d]) => `<div><dt>${k}</dt><dd>${d}</dd></div>`).join('')}</dl>`;
   }
@@ -221,75 +314,79 @@ export class GameUI {
     const me = players.find((p) => p.id === localId) ?? players[0];
     const takenRoles = new Set(players.filter((p) => p.id !== localId).map((p) => p.role));
     const solo = roomCode === 'SOLO';
+    const mine = ROLE_META[me?.role ?? 'physicist'];
 
-    const rosterHtml = Array.from({ length: solo ? 1 : 5 }, (_, idx) => {
-      const p = players[idx];
-      if (!p) return `<li class="empty">Menunggu kru</li>`;
-      const state = p.isHost ? 'Ketua tim' : p.ready ? 'Siap' : 'Memilih';
-      return `
-        <li style="--role:${ROLE_META[p.role].cssColor}">
-          <span class="dot"></span>
-          <b>${escapeHtml(p.name)}</b>
-          <span class="meta">${ROLE_META[p.role].title}</span>
-          <span class="state ${p.ready || p.isHost ? 'ok' : ''}">${state}</span>
-        </li>`;
-    }).join('');
-
-    const rolesHtml = ALL_ROLES.map((r) => {
+    const cards = ALL_ROLES.map((r) => {
       const meta = ROLE_META[r];
-      const selected = me?.role === r;
       const taken = takenRoles.has(r);
       return `
-        <button class="role ${selected ? 'selected' : ''}" data-role="${r}" style="--role:${meta.cssColor}" aria-pressed="${selected}" ${taken ? 'disabled' : ''}>
-          <span class="role-name"><b>${meta.title}</b><small>${taken ? 'Dipakai rekan' : meta.codeName}</small></span>
-          <span class="role-gadget">${meta.gadgetName}</span>
-          <span class="role-desc">${meta.gadgetDesc} ${meta.passiveDesc}</span>
+        <button class="hero" data-role="${r}" style="--role:${meta.cssColor}" aria-pressed="${me?.role === r}" ${taken ? 'disabled' : ''}>
+          ${this.portrait(r)}
+          <span><b>${meta.codeName}</b><small>${taken ? 'Dipakai rekan' : meta.title}</small></span>
         </button>`;
     }).join('');
 
-    const stInfo = STAGE_TITLES[stageIndex] ?? STAGE_TITLES[1];
+    const skill = (i: 0 | 1) => {
+      const k = mine.skills[i];
+      return `
+        <div class="skill-card">
+          <div class="skill-icon">${SKILL_GLYPH[k.id]}</div>
+          <div>
+            <h3>${k.name} ${key(i === 0 ? 'Q' : 'R')}</h3>
+            <p>${k.desc}</p>
+            <p class="cost">${k.batteryCost > 0 ? `${k.batteryCost} baterai, ` : ''}jeda ${k.cooldownSec} detik</p>
+          </div>
+        </div>`;
+    };
+
+    const crew = Array.from({ length: solo ? 0 : 5 }, (_, idx) => {
+      const p = players[idx];
+      if (!p) return `<li class="empty"><span></span>Kosong</li>`;
+      const state = p.isHost ? 'Ketua' : p.ready ? 'Siap' : 'Memilih';
+      return `<li style="--role:${ROLE_META[p.role].cssColor}">${this.portrait(p.role)}<div><b>${escapeHtml(p.name)}</b><small class="${p.ready || p.isHost ? 'ok' : ''}">${state}</small></div></li>`;
+    }).join('');
+
+    const st = STAGE_TITLES[stageIndex] ?? STAGE_TITLES[1];
 
     this.root.innerHTML = `
-      <main class="screen lobby-screen">
-        <section class="lobby-side">
-          <div class="stage-pick">
-            <p class="meta">Stage ${stageIndex} dari 5</p>
-            <h2>${stInfo.name}</h2>
-            <p>${stInfo.subtitle}</p>
+      <main class="screen lobby" style="--role:${mine.cssColor}">
+        <header class="lobby-top">
+          <div class="mission">
+            <span class="stage-no">${stageIndex}</span>
+            <div><h2>${st.name}</h2><p>${st.subtitle}</p></div>
             ${
               isHost && highestStage > 1
-                ? `<div class="field-row">
-                    <button id="btn-prev-st" class="btn" ${stageIndex <= 1 ? 'disabled' : ''}>Sebelumnya</button>
-                    <button id="btn-next-st" class="btn" ${stageIndex >= highestStage ? 'disabled' : ''}>Berikutnya</button>
-                   </div>`
+                ? `<div class="stepper">
+                    <button id="btn-prev-st" aria-label="Stage sebelumnya" ${stageIndex <= 1 ? 'disabled' : ''}>‹</button>
+                    <button id="btn-next-st" aria-label="Stage berikutnya" ${stageIndex >= highestStage ? 'disabled' : ''}>›</button>
+                  </div>`
                 : ''
             }
           </div>
+          ${solo ? '' : `<div class="room"><small>Kode ruang</small><output>${escapeHtml(roomCode)}</output><button id="btn-copy-code" class="btn">Salin</button></div>`}
+        </header>
+
+        <section class="hero-detail">
+          <div class="hero-big">${this.portrait(mine.id)}</div>
+          <div class="hero-info">
+            <p class="hero-title">${mine.title}</p>
+            <h1>${mine.codeName}</h1>
+            <div class="skills">${skill(0)}${skill(1)}</div>
+            <p class="passive"><b>Pasif</b> ${mine.passiveDesc}</p>
+            <div class="loadout"><b>Bawaan</b>${mine.startItems.map((id) => `<span>${this.art ? `<img src="${this.art.items[id]}" alt="" />` : ''}${ITEMS[id].name}</span>`).join('')}</div>
+          </div>
+        </section>
+        ${solo ? '' : `<ul class="crew">${crew}</ul>`}
+
+        <footer class="lobby-bottom">
+          <button id="btn-leave-lobby" class="btn quiet">Keluar</button>
+          <div class="heroes">${cards}</div>
           ${
-            solo
-              ? ''
-              : `<div class="room">
-                  <p class="meta">Kode ruang untuk temanmu</p>
-                  <div class="field-row"><output class="room-code">${escapeHtml(roomCode)}</output><button id="btn-copy-code" class="btn">Salin</button></div>
-                </div>`
+            isHost
+              ? `<button id="btn-launch" class="plate primary go"><b>Mulai</b></button>`
+              : `<button id="btn-ready" class="plate primary go"><b>${me?.ready ? 'Batal siap' : 'Siap'}</b></button>`
           }
-          <div>
-            <p class="meta">${solo ? 'Kru' : `Kru, ${players.length} dari 5`}</p>
-            <ul class="roster">${rosterHtml}</ul>
-          </div>
-          <div class="lobby-actions">
-            ${
-              isHost
-                ? `<button id="btn-launch" class="btn primary">Mulai ekspedisi</button>`
-                : `<button id="btn-ready" class="btn primary">${me?.ready ? 'Batal siap' : 'Aku siap'}</button>`
-            }
-            <button id="btn-leave-lobby" class="btn quiet">Keluar</button>
-          </div>
-        </section>
-        <section class="lobby-roles">
-          <h2>Pilih keahlianmu</h2>
-          ${rolesHtml}
-        </section>
+        </footer>
       </main>
     `;
 
@@ -298,7 +395,7 @@ export class GameUI {
       (document.getElementById('btn-copy-code') as HTMLButtonElement).textContent = 'Tersalin';
     });
 
-    document.querySelectorAll('.role').forEach((el) => {
+    document.querySelectorAll('.hero').forEach((el) => {
       el.addEventListener('click', () => {
         const r = (el as HTMLElement).dataset.role as ScientistRole;
         if (!takenRoles.has(r) && me) {
@@ -324,6 +421,7 @@ export class GameUI {
   // PROLOGUE & 3 ENDINGS
   // ==========================================================================
   showPrologue(): void {
+    this.hidePause();
     this.activeScreen = 'cutscene';
     this.markersLayer.innerHTML = '';
     this.root.innerHTML = `
@@ -342,6 +440,7 @@ export class GameUI {
   }
 
   showEnding(endingId: 'A' | 'B' | 'C', collectedLogsCount: number): void {
+    this.hidePause();
     this.activeScreen = 'cutscene';
     this.activeModal = null;
     this.markersLayer.innerHTML = '';
@@ -363,6 +462,7 @@ export class GameUI {
   }
 
   showStageWipe(isHost: boolean, stageIndex: number): void {
+    this.hidePause();
     this.activeScreen = 'wipe';
     this.activeModal = null;
     this.markersLayer.innerHTML = '';
@@ -383,41 +483,115 @@ export class GameUI {
   }
 
   // ==========================================================================
+  // PAUSE MENU
+  // ==========================================================================
+  showPause(save: SaveData, opts: { solo: boolean; canRestart: boolean; stage: number }): void {
+    this.hidePause();
+    this.pausedAt = performance.now();
+    const el = document.createElement('div');
+    el.className = 'pause';
+    el.innerHTML = `
+      <nav class="pause-menu" aria-label="Menu jeda">
+        <h2>Jeda</h2>
+        ${opts.solo ? '' : '<p class="meta">Rekanmu masih bermain. Monster tetap bergerak.</p>'}
+        <button class="plate primary" data-act="resume"><b>Lanjutkan</b>${key('Esc')}</button>
+        <button class="plate" data-tab="settings"><b>Pengaturan</b></button>
+        <button class="plate" data-tab="controls"><b>Kontrol</b></button>
+        <button class="plate" data-tab="archive"><b>Arsip</b><small>${save.collectedLogs.length}/10</small></button>
+        ${opts.canRestart ? `<button class="plate" data-act="restart"><b>Ulangi stage ${opts.stage}</b></button>` : ''}
+        <button class="plate danger" data-act="quit"><b>Keluar ke menu</b></button>
+      </nav>
+      <section class="pause-panel"></section>
+    `;
+    this.root.append(el);
+    this.pauseEl = el;
+    const panel = el.querySelector('.pause-panel')!;
+
+    const open = (tab: string) => {
+      el.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-pressed', String((b as HTMLElement).dataset.tab === tab)));
+      panel.innerHTML =
+        tab === 'settings'
+          ? `<h3>Pengaturan</h3>${this.settingsForm(save)}`
+          : tab === 'controls'
+            ? `<h3>Kontrol</h3>${this.controlsList()}`
+            : `<h3>Arsip UGM</h3>${this.archiveList(save.collectedLogs)}`;
+      if (tab === 'settings') this.bindSettings(panel, save);
+      panel.scrollTop = 0;
+    };
+    open('settings');
+    el.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.addEventListener('click', () => open(b.dataset.tab!)));
+    el.querySelectorAll<HTMLElement>('[data-act]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const act = b.dataset.act!;
+        if (act === 'resume') return this.cb.onResume();
+        // Leaving throws away stage progress, so the button asks once
+        if (!b.classList.contains('sure')) {
+          b.classList.add('sure');
+          b.querySelector('b')!.textContent = act === 'quit' ? 'Yakin keluar?' : 'Yakin mengulang?';
+          return;
+        }
+        this.hidePause();
+        if (act === 'quit') this.cb.onReturnMainMenu();
+        else this.cb.onRetryStage();
+      })
+    );
+  }
+
+  hidePause(): void {
+    this.pauseEl?.remove();
+    this.pauseEl = null;
+  }
+
+  pauseAge(): number {
+    return performance.now() - this.pausedAt;
+  }
+
+  /** Short message on the right edge, e.g. a pickup or a refused action. */
+  toast(text: string, icon = ''): void {
+    const host = this.hudEls.toasts;
+    if (!host || this.activeScreen !== 'hud') return;
+    const t = document.createElement('div');
+    t.className = 'toast';
+    t.innerHTML = `${icon ? `<img src="${icon}" alt="" />` : ''}<span>${escapeHtml(text)}</span>`;
+    host.append(t);
+    while (host.children.length > 4) host.firstElementChild!.remove();
+    window.setTimeout(() => t.remove(), 2600);
+  }
+
+  // ==========================================================================
   // IN-GAME HUD
   // ==========================================================================
   mountInGameHUD(stageIndex: number, roomCode: string): void {
+    this.hidePause();
     this.activeScreen = 'hud';
     this.activeModal = null;
     this.chatOpen = false;
     this.lastHtml = {};
+    this.lastInv = [];
     const stTitle = STAGE_TITLES[stageIndex]?.name ?? `Stage ${stageIndex}`;
     this.merapiDeg = (MOODS[STAGE_MOOD[stageIndex] ?? 'senja'].merapiAzimuth * 180) / Math.PI;
     this.merapiVisible = !MOODS[STAGE_MOOD[stageIndex] ?? 'senja'].indoor;
 
-    const vital = (id: string, label: string) => `
-      <div class="vital ${id}" id="vital-${id}">
-        <span>${label}</span>
-        <div class="track"><i id="bar-${id}"></i></div>
-        <b id="txt-${id}"></b>
-      </div>`;
+    const slots = Array.from({ length: INVENTORY_SLOTS + 1 }, (_, i) => `<div class="slot" id="slot-${i}"><i class="num">${i + 1}</i><div class="slot-body"></div></div>`).join('');
 
     this.root.innerHTML = `
-      <div class="hud">
-        <div class="hud-objective">
-          <p class="meta">${stTitle}${roomCode === 'SOLO' ? '' : `, ruang ${escapeHtml(roomCode)}`}</p>
+      <div class="hud" id="hud">
+        <section class="hud-mission panel">
+          <header><span class="stage-no">${stageIndex}</span><b>${stTitle}</b>${roomCode === 'SOLO' ? '' : `<small>${escapeHtml(roomCode)}</small>`}</header>
           <p id="hud-obj" class="obj"></p>
           <p id="hud-sub" class="obj-sub"></p>
-        </div>
+        </section>
 
         <canvas id="hud-compass" class="hud-compass" width="720" height="72" aria-hidden="true"></canvas>
         <div id="hud-alert" class="hud-alert hidden" role="alert"></div>
-
         <div id="hud-team" class="hud-team"></div>
+        <div id="hud-toasts" class="toasts"></div>
 
         <div class="hud-center">
           <div class="reticle"></div>
           <svg class="hold-ring hidden" id="hud-hold-wrap" viewBox="0 0 48 48"><circle cx="24" cy="24" r="20" /><circle id="hud-hold-fill" cx="24" cy="24" r="20" pathLength="100" /></svg>
           <div id="hud-prompt" class="hud-prompt hidden"></div>
+          <div id="hud-click" class="hud-click hidden">Klik untuk lanjut bermain</div>
         </div>
 
         <div class="hud-left">
@@ -426,49 +600,63 @@ export class GameUI {
             <input id="hud-chat-inp" class="field" maxlength="80" placeholder="Pesan radio" autocomplete="off" />
             <button id="hud-chat-send" class="btn">Kirim</button>
           </div>
-          <div class="vitals">
-            ${vital('hp', 'Nyawa')}${vital('bat', 'Baterai')}${vital('stab', 'Stabilitas')}${vital('stam', 'Stamina')}
-          </div>
+          <div id="hud-status" class="status"></div>
+          <section class="vitals" id="hud-vitals">
+            <div class="face" id="hud-face"></div>
+            <div class="bars">
+              <div class="bar-row hp" id="vital-hp">${GLYPH.heart}<div class="bar"><i class="ghost" id="ghost-hp"></i><i id="bar-hp"></i></div><b id="txt-hp"></b></div>
+              <div class="bar-row bat" id="vital-bat">${GLYPH.battery}<div class="bar"><i id="bar-bat"></i></div><b id="txt-bat"></b></div>
+              <div class="thin-row">
+                <div id="vital-stam"><span>Stamina</span><div class="thin stam"><i id="bar-stam"></i></div></div>
+                <div id="vital-stab"><span>Stabilitas</span><div class="thin stab"><i id="bar-stab"></i></div></div>
+              </div>
+            </div>
+          </section>
         </div>
 
-        <div class="hud-tools">
-          <div id="hud-gadget" class="tool"></div>
-          <div id="hud-backup" class="tool"></div>
-          <div id="hud-flashlight" class="tool"></div>
+        <div class="hotbar">
+          <div id="hud-held" class="held"></div>
+          <div class="slots">${slots}</div>
         </div>
+
+        <div class="hud-skills" id="hud-skills"></div>
       </div>
       <div id="modal-slot"></div>
     `;
 
     const el = (id: string) => document.getElementById(id)!;
     this.hudEls = {
+      hud: el('hud'),
       obj: el('hud-obj'),
       sub: el('hud-sub'),
       compass: el('hud-compass'),
       alert: el('hud-alert'),
+      toasts: el('hud-toasts'),
       prompt: el('hud-prompt'),
+      click: el('hud-click'),
       holdWrap: el('hud-hold-wrap'),
       holdFill: el('hud-hold-fill'),
       radio: el('hud-radio'),
+      status: el('hud-status'),
+      face: el('hud-face'),
       barHp: el('bar-hp'),
+      ghostHp: el('ghost-hp'),
       txtHp: el('txt-hp'),
       vitalHp: el('vital-hp'),
       barBat: el('bar-bat'),
       txtBat: el('txt-bat'),
       vitalBat: el('vital-bat'),
       barStab: el('bar-stab'),
-      txtStab: el('txt-stab'),
       vitalStab: el('vital-stab'),
       barStam: el('bar-stam'),
-      vitalStam: el('vital-stam'),
       team: el('hud-team'),
-      flashlight: el('hud-flashlight'),
-      gadget: el('hud-gadget'),
-      backup: el('hud-backup'),
+      held: el('hud-held'),
+      skills: el('hud-skills'),
       chatBar: el('hud-chat-bar'),
       modalSlot: el('modal-slot')
     };
 
+    this.fitHud();
     const chatInp = document.getElementById('hud-chat-inp') as HTMLInputElement;
     const submitChat = () => {
       const val = chatInp.value.trim();
@@ -478,9 +666,10 @@ export class GameUI {
     };
     document.getElementById('hud-chat-send')!.addEventListener('click', submitChat);
     chatInp.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Enter') submitChat();
-      if (e.key === 'Escape') this.toggleChatInput(false);
+      if (e.key === 'Enter') {
+        e.stopPropagation();
+        submitChat();
+      }
     });
 
     this.renderRadioFeed();
@@ -523,89 +712,137 @@ export class GameUI {
     this.hudEls[name].innerHTML = html;
   }
 
-  updateHUD(
-    me: PlayerNetState,
-    staminaPct: number,
-    gadgetCd: number,
-    backupCd: number,
-    snapshot: WorldSnapshot,
-    promptText: string | null,
-    holdPct: number
-  ): void {
+  updateHUD(h: HudState): void {
     if (this.activeScreen !== 'hud' || !this.hudEls.obj) return;
     const e = this.hudEls;
+    const { me, snapshot } = h;
+    const meta = ROLE_META[me.role];
 
     this.setHtml('obj', escapeHtml(snapshot.objectiveText.replace(/\s*>>\s*$/, '')));
     this.setHtml('sub', escapeHtml(snapshot.subObjectiveText));
     this.setHtml('alert', escapeHtml(snapshot.alertBanner));
     e.alert.classList.toggle('hidden', !snapshot.alertBanner);
-
     this.drawCompass(e.compass as HTMLCanvasElement, (-me.yaw * 180) / Math.PI);
+    e.hud.style.setProperty('--role', meta.cssColor);
 
     // Vitals
+    this.setHtml('face', this.portrait(me.role));
     const hp = Math.max(0, Math.round(me.hp));
-    const batPct = Math.min(100, Math.round((me.battery / me.maxBattery) * 100));
-    const stab = Math.max(0, Math.round(me.stability));
-    const stam = Math.max(0, Math.min(100, staminaPct));
-    e.barHp.style.transform = `scaleX(${hp / 100})`;
-    e.barBat.style.transform = `scaleX(${batPct / 100})`;
-    e.barStab.style.transform = `scaleX(${stab / 100})`;
-    e.barStam.style.transform = `scaleX(${stam / 100})`;
-    this.setHtml('txtHp', me.downed ? 'Tumbang' : `${hp}`);
+    const bat = Math.min(100, (me.battery / me.maxBattery) * 100);
+    const stab = Math.max(0, me.stability);
+    e.barHp.style.width = `${hp}%`;
+    e.ghostHp.style.width = `${hp}%`;
+    e.barBat.style.width = `${bat}%`;
+    e.barStab.style.width = `${stab}%`;
+    e.barStam.style.width = `${Math.max(0, Math.min(100, h.staminaPct))}%`;
+    this.setHtml('txtHp', me.downed ? '0' : `${hp}`);
     this.setHtml('txtBat', `${Math.round(me.battery)}`);
-    this.setHtml('txtStab', `${stab}`);
     e.vitalHp.classList.toggle('low', hp < 38);
-    e.vitalBat.classList.toggle('low', batPct < 25);
+    e.vitalBat.classList.toggle('low', bat < 25);
     e.vitalStab.classList.toggle('low', stab < 40);
-    e.vitalStam.classList.toggle('idle', stam > 99);
-
     this.cracksOverlay.classList.toggle('hidden', !(me.hp < 38 || me.downed));
+    e.hud.classList.toggle('cloaked', me.cloak > 0);
+    e.hud.classList.toggle('shielded', me.shield > 0);
+
+    const chip = (on: number, name: string, cls: string) => (on > 0 ? `<span class="${cls}">${name}<b>${Math.ceil(on)}</b></span>` : '');
+    this.setHtml('status', chip(me.shield, 'Tameng', 'shield') + chip(me.cloak, 'Kamuflase', 'cloak') + chip(me.haste, 'Kopi Joss', 'haste'));
 
     // Prompt & hold ring
-    if (promptText) {
-      const p = parsePrompt(promptText);
+    if (h.promptText) {
+      const p = parsePrompt(h.promptText);
       this.setHtml(
         'prompt',
-        `${p.cap ? key(p.cap) : ''}${p.hold ? '<em>Tahan</em>' : ''}${p.locked ? '<em>Terkunci</em>' : ''}<span>${escapeHtml(p.text)}</span>`
+        `${p.cap ? key(p.cap) : ''}${p.locked ? GLYPH.lock : ''}<span>${p.hold ? '<em>Tahan</em> ' : ''}${escapeHtml(p.text)}</span>`
       );
       e.prompt.classList.toggle('locked', p.locked);
     }
-    e.prompt.classList.toggle('hidden', !promptText);
-    e.holdWrap.classList.toggle('hidden', holdPct <= 0.01);
-    e.holdFill.style.strokeDashoffset = `${100 - Math.min(100, holdPct * 100)}`;
+    e.prompt.classList.toggle('hidden', !h.promptText);
+    e.click.classList.toggle('hidden', !h.needsClick);
+    e.holdWrap.classList.toggle('hidden', h.holdPct <= 0.01);
+    e.holdFill.style.strokeDashoffset = `${100 - Math.min(100, h.holdPct * 100)}`;
 
     // Teammates
-    const others = snapshot.players.filter((p) => p.id !== me.id);
     this.setHtml(
       'team',
-      others
+      snapshot.players
+        .filter((p) => p.id !== me.id)
         .map(
           (p) => `
-          <div class="mate ${p.downed ? 'down' : ''}" style="--role:${ROLE_META[p.role].cssColor}">
-            <b>${escapeHtml(p.name)}</b>
-            ${p.downed ? `<span>Butuh bantuan, ${Math.ceil(p.downedTimer)} dtk</span>` : `<div class="track"><i style="transform:scaleX(${Math.round(p.hp) / 100})"></i></div>`}
+          <div class="mate panel ${p.downed ? 'down' : ''}" style="--role:${ROLE_META[p.role].cssColor}">
+            <div class="face">${this.portrait(p.role)}</div>
+            <div>
+              <b>${escapeHtml(p.name)}</b>
+              ${p.downed ? `<small>Tumbang, ${Math.ceil(p.downedTimer)} dtk</small>` : `<div class="thin"><i style="width:${Math.round(p.hp)}%"></i></div><div class="thin bat"><i style="width:${Math.round((p.battery / p.maxBattery) * 100)}%"></i></div>`}
+            </div>
           </div>`
         )
         .join('')
     );
 
-    // Tools
-    const meta = ROLE_META[me.role];
-    const tool = (k: string, name: string, state: string) => `<div><b>${name}</b><span>${state}</span></div>${key(k)}`;
-    this.setHtml('gadget', tool('Q', meta.gadgetName, gadgetCd > 0 ? `${gadgetCd.toFixed(1)} dtk` : `Pakai ${meta.batteryCost} baterai`));
-    e.gadget.classList.toggle('wait', gadgetCd > 0 || me.battery < meta.batteryCost);
-    this.setHtml('flashlight', tool('F', 'Senter', me.flashlightOn ? 'Menyala' : 'Mati'));
-    e.flashlight.classList.toggle('wait', !me.flashlightOn);
-    if (me.backupTool !== 'none') {
-      this.setHtml('backup', tool('R', BACKUP_LABEL[me.backupTool], backupCd > 0 ? `${backupCd.toFixed(1)} dtk` : 'Siap'));
-      e.backup.classList.toggle('wait', backupCd > 0);
-    }
-    e.backup.classList.toggle('hidden', me.backupTool === 'none');
+    // Skills
+    this.setHtml(
+      'skills',
+      meta.skills
+        .map((k, i) => `<div class="skill"><div class="skill-icon">${SKILL_GLYPH[k.id]}<div class="sweep"></div><b class="cd"></b></div>${key(i === 0 ? 'Q' : 'R')}<span>${k.name}</span></div>`)
+        .join('')
+    );
+    meta.skills.forEach((k, i) => {
+      const cd = h.skillCooldown[i];
+      const el = e.skills.children[i] as HTMLElement;
+      el.style.setProperty('--cd', `${(cd / k.cooldownSec) * 360}deg`);
+      el.classList.toggle('cooling', cd > 0);
+      el.classList.toggle('poor', me.battery < k.batteryCost);
+      const label = el.querySelector('.cd')!;
+      const txt = cd > 0 ? (cd < 3 ? cd.toFixed(1) : `${Math.ceil(cd)}`) : '';
+      if (label.textContent !== txt) label.textContent = txt;
+    });
+
+    this.updateHotbar(h);
 
     // Live redraw CCTV radar if open
     if (this.activeModal?.kind === 'cctv' && this.cctvCanvas) {
       this.drawCCTVRadar(this.cctvCanvas, snapshot);
     }
+  }
+
+  private updateHotbar(h: HudState): void {
+    const { me } = h;
+    const now = me.inv.map((s) => (s ? `${s.id}:${s.n}` : ''));
+    const slot = (i: number) => document.getElementById(`slot-${i}`)!;
+
+    if (this.lastInv.length === 0) {
+      slot(0).querySelector('.slot-body')!.innerHTML = this.art ? `<img src="${this.art.items.torch}" alt="Senter" />` : '';
+    }
+    now.forEach((v, i) => {
+      if (this.lastInv[i] === v) return;
+      const s = me.inv[i];
+      const el = slot(i + 1);
+      const [oldId, oldN] = (this.lastInv[i] ?? '').split(':');
+      el.querySelector('.slot-body')!.innerHTML = s
+        ? `<img src="${this.art?.items[s.id] ?? ''}" alt="${ITEMS[s.id].name}" />${s.id === 'crowbar' ? `<div class="wear"><i style="width:${(s.n / ITEMS.crowbar.max) * 100}%"></i></div>` : s.n > 1 ? `<b class="count">${s.n}</b>` : ''}`
+        : '';
+      el.style.setProperty('--item', s ? ITEMS[s.id].css : 'transparent');
+      if (s && this.lastInv.length > 0 && (oldId !== s.id || s.n > Number(oldN))) {
+        this.toast(ITEMS[s.id].name, this.art?.items[s.id]);
+        el.classList.remove('got');
+        void el.offsetWidth;
+        el.classList.add('got');
+      }
+    });
+    this.lastInv = now;
+
+    for (let i = 0; i <= INVENTORY_SLOTS; i++) slot(i).classList.toggle('on', i === h.selectedSlot);
+    slot(0).classList.toggle('lit', me.flashlightOn);
+
+    const cur = h.selectedSlot > 0 ? me.inv[h.selectedSlot - 1] : null;
+    this.setHtml(
+      'held',
+      cur
+        ? `<b>${ITEMS[cur.id].name}</b><p>${ITEMS[cur.id].desc}</p>`
+        : h.selectedSlot === 0
+          ? `<b>Senter</b><p>${me.flashlightOn ? 'Menyala' : 'Mati'}</p>`
+          : ''
+    );
   }
 
   /** Horizon strip: 120 degrees of bearing with Merapi marked where it actually stands. */
@@ -685,24 +922,6 @@ export class GameUI {
       this.hudEls.modalSlot.innerHTML = sheet(entry.title, entry.authorDate, `<p>${entry.content}</p>`, 'paper');
     } else if (kind === 'archive') {
       this.hudEls.modalSlot.innerHTML = sheet('Arsip UGM', `${opts.collectedLogs.length} dari 10 dokumen ditemukan`, this.archiveList(opts.collectedLogs));
-    } else if (kind === 'crate') {
-      const tools: [BackupToolType, string][] = [
-        ['portable_scanner', 'Menandai komponen dan monster di dekatmu'],
-        ['mini_emp', 'Mengejutkan monster dalam jarak 6,5 m'],
-        ['med_spray', 'Memulihkan 28 nyawa dan menahan spora']
-      ];
-      this.hudEls.modalSlot.innerHTML = sheet(
-        'Peti darurat',
-        `Pilih satu alat untuk tombol ${key('R')}`,
-        `<div class="choices">${tools.map(([id, d]) => `<button class="choice" data-tool="${id}" aria-pressed="${opts.me.backupTool === id}"><b>${BACKUP_LABEL[id]}</b><span>${d}</span></button>`).join('')}</div>`,
-        'narrow'
-      );
-      this.hudEls.modalSlot.querySelectorAll('[data-tool]').forEach((b) => {
-        b.addEventListener('click', () => {
-          this.cb.onSelectBackupTool((b as HTMLElement).dataset.tool as BackupToolType);
-          this.closeModal();
-        });
-      });
     } else if (kind === 'reagent') {
       const isArchivist = opts.me.role === 'archivist';
       this.hudEls.modalSlot.innerHTML = sheet(

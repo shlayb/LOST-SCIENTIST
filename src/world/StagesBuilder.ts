@@ -21,10 +21,11 @@ import {
   MAT
 } from '../render/Landmarks';
 import { createGlowMaterial, createSurfaceMaterial } from '../render/SurfaceMaterial';
+import { canTake, ITEM_SPAWNS, ITEMS, ItemId } from '../items/ItemDefs';
+import { animatePickup, buildPickup } from '../render/ItemModels';
 import {
   BuiltStage,
   InteractableItem,
-  makeBatteryCellProp,
   makeCapacitorProp,
   makeConsoleProp,
   makeCrateProp,
@@ -66,13 +67,32 @@ function pointLight(scene: THREE.Scene, hex: number, intensity: number, dist: nu
   return l;
 }
 
+/** An inventory item lying in the world. The host hands it out; `key` marks it as taken for everyone. */
+function addItemPickup(scene: THREE.Scene, interactables: InteractableItem[], key: string, item: ItemId, x: number, y: number, z: number): THREE.Group {
+  const mesh = buildPickup(item, ITEMS[item].css);
+  mesh.position.set(x, y, z);
+  scene.add(mesh);
+  interactables.push({
+    id: key,
+    x,
+    y: y + 0.5,
+    z,
+    radius: 2.3,
+    kind: 'instant',
+    pickup: item,
+    mesh,
+    getPrompt: (flags, me) => (flags[key] ? null : canTake(me.inv, item) ? `[E] Ambil ${ITEMS[item].name}` : `[Terkunci — Tas penuh, jatuhkan item dengan G]`)
+  });
+  return mesh;
+}
+
 function addSharedPickups(
   scene: THREE.Scene,
+  physics: PhysicsWorld,
   interactables: InteractableItem[],
   logs: { id: number; x: number; y: number; z: number }[],
   batteries: { key: string; x: number; y: number; z: number }[],
-  cratePos: [number, number, number],
-  playerCount: number
+  cratePos: [number, number, number]
 ): THREE.Object3D[] {
   const PickupsToHide: { flag: string; mesh: THREE.Object3D }[] = [];
 
@@ -93,39 +113,24 @@ function addSharedPickups(
     });
   }
 
-  for (const b of batteries) {
-    const mesh = makeBatteryCellProp();
-    mesh.position.set(b.x, b.y, b.z);
-    scene.add(mesh);
-    PickupsToHide.push({ flag: b.key, mesh });
-    interactables.push({
-      id: b.key,
-      x: b.x,
-      y: b.y + 0.4,
-      z: b.z,
-      radius: 2.1,
-      kind: 'instant',
-      mesh,
-      getPrompt: (flags) => (flags[b.key] ? null : '[E] Ambil Sel Baterai (+38%)')
-    });
-  }
+  for (const b of batteries) PickupsToHide.push({ flag: b.key, mesh: addItemPickup(scene, interactables, b.key, 'battery', b.x, b.y, b.z) });
 
-  if (playerCount <= 3) {
-    const crate = makeCrateProp();
-    crate.position.set(cratePos[0], cratePos[1], cratePos[2]);
-    scene.add(crate);
-    interactables.push({
-      id: 'backup_crate',
-      x: cratePos[0],
-      y: cratePos[1] + 0.5,
-      z: cratePos[2],
-      radius: 2.5,
-      kind: 'modal',
-      modalType: 'crate',
-      mesh: crate,
-      getPrompt: () => '[E] Peti Darurat Tim Kecil (Pilih Backup Tool [R])'
-    });
-  }
+  const crate = makeCrateProp();
+  crate.position.set(cratePos[0], cratePos[1], cratePos[2]);
+  crate.name = 'supply_crate';
+  scene.add(crate);
+  physics.addBox(cratePos[0], cratePos[2], 1.35, 0.85, 0.8);
+  interactables.push({
+    id: 'supply_crate',
+    x: cratePos[0],
+    y: cratePos[1] + 0.5,
+    z: cratePos[2],
+    radius: 2.5,
+    kind: 'hold',
+    holdSeconds: 1.1,
+    mesh: crate,
+    getPrompt: (f) => (f.supply_crate ? null : '[Tahan E] Bongkar peti darurat')
+  });
 
   return PickupsToHide.map((p) => {
     p.mesh.userData.hideFlag = p.flag;
@@ -142,11 +147,33 @@ export function buildStageWorld(
 ): BuiltStage {
   physics.clear();
 
-  if (stageIndex === 1) return buildStage1GSP(scene, physics, playerCount);
-  if (stageIndex === 2) return buildStage2Lembah(scene, physics, playerCount);
-  if (stageIndex === 3) return buildStage3MIPA(scene, physics, playerCount, atmosphere);
-  if (stageIndex === 4) return buildStage4Tugu(scene, physics, playerCount);
-  return buildStage5Finale(scene, physics, playerCount);
+  const built =
+    stageIndex === 1
+      ? buildStage1GSP(scene, physics, playerCount)
+      : stageIndex === 2
+        ? buildStage2Lembah(scene, physics, playerCount)
+        : stageIndex === 3
+          ? buildStage3MIPA(scene, physics, playerCount, atmosphere)
+          : stageIndex === 4
+            ? buildStage4Tugu(scene, physics, playerCount)
+            : buildStage5Finale(scene, physics, playerCount);
+
+  (ITEM_SPAWNS[stageIndex] ?? []).forEach(([item, x, z], i) => {
+    addItemPickup(scene, built.interactables, `item_s${stageIndex}_${i}`, item, x, physics.getGroundInfo(x, z).y, z);
+  });
+
+  const pickups = built.interactables.filter((it) => it.pickup);
+  const lid = scene.getObjectByName('supply_crate')?.userData.lid as THREE.Object3D | undefined;
+  const stageVisuals = built.updateVisuals;
+  built.updateVisuals = (timeSec, dt, flags, charge) => {
+    stageVisuals(timeSec, dt, flags, charge);
+    for (const p of pickups) {
+      p.mesh.visible = !flags[p.id];
+      if (p.mesh.visible) animatePickup(p.mesh, timeSec);
+    }
+    if (lid) lid.rotation.x += ((flags.supply_crate ? -1.9 : 0) - lid.rotation.x) * Math.min(1, dt * 6);
+  };
+  return built;
 }
 
 // ============================================================================
@@ -193,7 +220,8 @@ function buildStage1GSP(scene: THREE.Scene, physics: PhysicsWorld, playerCount: 
   physics.addBox(0, -26.5, 32, 13, 10);
   // Walkable stairs & porch (y = 0 -> 2.0)
   physics.addFloor({ minX: -7, maxX: 7, minZ: -13.5, maxZ: -9.5, yStart: 2.0, yEnd: 0, rampAxis: 'z', surface: 'concrete' });
-  physics.addFloor({ minX: -18, maxX: 18, minZ: -20, maxZ: -13.5, yStart: 2.0, yEnd: 2.0, surface: 'concrete' });
+  physics.addFloor({ minX: -19, maxX: 19, minZ: -20, maxZ: -13.5, yStart: 2.0, yEnd: 2.0, surface: 'concrete' });
+  physics.addBox(0, -24, 38, 21, 2);
 
   // Balairung Colonnade (-56 Z)
   const balairung = buildBalairungColonnade();
@@ -369,6 +397,7 @@ function buildStage1GSP(scene: THREE.Scene, physics: PhysicsWorld, playerCount: 
 
   const hideables = addSharedPickups(
     scene,
+    physics,
     interactables,
     [
       { id: 1, x: 5.5, y: 0, z: -8.5 },
@@ -378,8 +407,7 @@ function buildStage1GSP(scene: THREE.Scene, physics: PhysicsWorld, playerCount: 
       { key: 'bat_s1_1', x: 12, y: 2.0, z: -16 },
       { key: 'bat_s1_2', x: -20, y: 0, z: 26 }
     ],
-    [-4.5, 0, 25],
-    playerCount
+    [-4.5, 0, 25]
   );
 
   const initialMonsters: HostMonster[] = [
@@ -447,15 +475,9 @@ function buildStage1GSP(scene: THREE.Scene, physics: PhysicsWorld, playerCount: 
         helpers.collectLog(lid);
         return;
       }
-      if (id.startsWith('bat_')) {
-        if (!flags[id]) {
-          flags[id] = true;
-          helpers.giveBattery(player.id, 38);
-        }
-        return;
-      }
       if (id === 'core_pickup' && !flags.coreTaken) {
         flags.coreTaken = true;
+        flags.carrier = player.id;
         helpers.emitFx('puzzle_ok', [0, 1.3, -11.5]);
         helpers.broadcastRadio(player.name, 'Rangka Inti ditemukan! Ayo kembali ke kawah GSP.');
       } else if (id === 'portal_mount' && flags.coreTaken && !flags.coreInstalled) {
@@ -576,6 +598,10 @@ function buildStage2Lembah(scene: THREE.Scene, physics: PhysicsWorld, playerCoun
   greenhouse.position.set(30, 0, -6);
   scene.add(greenhouse);
   pointLight(scene, 0xa8f0b8, 34, 17, 30, 4.6, -6);
+  for (let i = 0; i < 6; i++) {
+    const a = ((i + 0.5) / 6) * Math.PI * 2;
+    physics.addBox(30 + Math.cos(a) * 6.9, -6 + Math.sin(a) * 6.9, 1.9, 1.9, 0.6);
+  }
 
   // Toxic spore haze: soft drifting puffs rather than a solid shell
   const sporeCloud = new THREE.Group();
@@ -689,6 +715,7 @@ function buildStage2Lembah(scene: THREE.Scene, physics: PhysicsWorld, playerCoun
 
   const hideables = addSharedPickups(
     scene,
+    physics,
     interactables,
     [
       { id: 3, x: -14, y: 0, z: 4.5 },
@@ -698,8 +725,7 @@ function buildStage2Lembah(scene: THREE.Scene, physics: PhysicsWorld, playerCoun
       { key: 'bat_s2_1', x: -24, y: 0, z: -12 },
       { key: 'bat_s2_2', x: 36, y: 0, z: 16 }
     ],
-    [-42, 0, 4],
-    playerCount
+    [-42, 0, 4]
   );
 
   // Siren Lembah patrolling the Eastern Biology woods & near bridge!
@@ -770,11 +796,6 @@ function buildStage2Lembah(scene: THREE.Scene, physics: PhysicsWorld, playerCoun
         helpers.collectLog(Number(id.replace('log_', '')));
         return;
       }
-      if (id.startsWith('bat_') && !flags[id]) {
-        flags[id] = true;
-        helpers.giveBattery(player.id, 38);
-        return;
-      }
       if (id === 'vent_fan' && !flags.ventOn) {
         flags.ventOn = true;
         helpers.emitFx('weld', [28, 1.2, -20]);
@@ -788,6 +809,7 @@ function buildStage2Lembah(scene: THREE.Scene, physics: PhysicsWorld, playerCoun
       } else if (id === 'bio_synth' && !flags.coolantReady) {
         if (value === 'CYAN-SULFUR-VIOLET') {
           flags.coolantReady = true;
+          flags.carrier = player.id;
           helpers.emitFx('puzzle_ok', [30, 1.4, -6]);
           helpers.broadcastRadio(player.name, 'Sintesis Cryo Bio-Coolant berhasil! Ayo turun ke terowongan MIPA!');
         } else {
@@ -1073,6 +1095,7 @@ function buildStage3MIPA(scene: THREE.Scene, physics: PhysicsWorld, playerCount:
 
   const hideables = addSharedPickups(
     scene,
+    physics,
     interactables,
     [
       { id: 5, x: -6, y: 0, z: 18 },
@@ -1083,8 +1106,7 @@ function buildStage3MIPA(scene: THREE.Scene, physics: PhysicsWorld, playerCount:
       { key: 'bat_s3_1', x: 6, y: 0, z: 22 },
       { key: 'bat_s3_2', x: 28, y: 0, z: 18 }
     ],
-    [0, 0, 26],
-    playerCount
+    [0, 0, 26]
   );
 
   // Quantum Chrono-Stalkers scaled to player count!
@@ -1162,11 +1184,6 @@ function buildStage3MIPA(scene: THREE.Scene, physics: PhysicsWorld, playerCount:
         helpers.collectLog(Number(id.replace('log_', '')));
         return;
       }
-      if (id.startsWith('bat_') && !flags[id]) {
-        flags[id] = true;
-        helpers.giveBattery(player.id, 38);
-        return;
-      }
       if (id === 'wall_charger') {
         helpers.giveBattery(player.id, 50);
         helpers.emitFx('weld', [-28, 1.2, 18]);
@@ -1181,10 +1198,12 @@ function buildStage3MIPA(scene: THREE.Scene, physics: PhysicsWorld, playerCount:
         }
       } else if (id === 'dean_keycard' && !flags.hasKeycard) {
         flags.hasKeycard = true;
+        flags.carrier = player.id;
         helpers.emitFx('puzzle_ok', [-30, 1.2, -24]);
         helpers.broadcastRadio(player.name, 'Kartu Akses Kepala Lab didapat! Buka Sekat B ke Lab Kuantum Timur!');
       } else if (id === 'superconductor_coil' && flags.hasKeycard && !flags.coilTaken) {
         flags.coilTaken = true;
+        flags.carrier = player.id;
         flags.doorA_open = true;
         flags.doorB_open = true;
         flags.doorC_open = true;
@@ -1425,6 +1444,7 @@ function buildStage4Tugu(scene: THREE.Scene, physics: PhysicsWorld, playerCount:
 
   const hideables = addSharedPickups(
     scene,
+    physics,
     interactables,
     [
       { id: 8, x: -3.5, y: 0, z: 68 },
@@ -1435,8 +1455,7 @@ function buildStage4Tugu(scene: THREE.Scene, physics: PhysicsWorld, playerCount:
       { key: 'bat_s4_1', x: -6, y: 0, z: 46 },
       { key: 'bat_s4_2', x: 7, y: 0, z: -28 }
     ],
-    [4.5, 0, 75],
-    playerCount
+    [4.5, 0, 75]
   );
 
   const initialMonsters: HostMonster[] = [
@@ -1524,11 +1543,6 @@ function buildStage4Tugu(scene: THREE.Scene, physics: PhysicsWorld, playerCount:
         helpers.collectLog(Number(id.replace('log_', '')));
         return;
       }
-      if (id.startsWith('bat_') && !flags[id]) {
-        flags[id] = true;
-        helpers.giveBattery(player.id, 38);
-        return;
-      }
       if ((id === 'valve_w' || id === 'valve_e') && !flags[id]) {
         const key = id === 'valve_w' ? 'valveW' : 'valveE';
         flags[key] = true;
@@ -1577,7 +1591,10 @@ function buildStage5Finale(scene: THREE.Scene, physics: PhysicsWorld, playerCoun
   const gsp = buildGSPBuilding();
   gsp.position.set(0, 0, -32);
   scene.add(gsp);
-  physics.addBox(0, -34, 32, 14, 10);
+  physics.addBox(0, -34.5, 32, 13, 10);
+  physics.addFloor({ minX: -7, maxX: 7, minZ: -21.5, maxZ: -17.5, yStart: 2.0, yEnd: 0, rampAxis: 'z', surface: 'concrete' });
+  physics.addFloor({ minX: -19, maxX: 19, minZ: -28, maxZ: -21.5, yStart: 2.0, yEnd: 2.0, surface: 'concrete' });
+  physics.addBox(0, -32, 38, 21, 2);
 
   // Central Portal Rig at (0, 0, 4) + Giant Sky Beam
   const portal = buildPortalRig();
@@ -1692,14 +1709,14 @@ function buildStage5Finale(scene: THREE.Scene, physics: PhysicsWorld, playerCoun
 
   const hideables = addSharedPickups(
     scene,
+    physics,
     interactables,
     [],
     [
       { key: 'bat_s5_1', x: -12, y: 0, z: 16 },
       { key: 'bat_s5_2', x: 12, y: 0, z: 16 }
     ],
-    [-4.5, 0, 11],
-    playerCount
+    [-4.5, 0, 11]
   );
 
   // Combined Anomaly Siege Threats!
@@ -1773,11 +1790,6 @@ function buildStage5Finale(scene: THREE.Scene, physics: PhysicsWorld, playerCoun
       return { objective, subObjective: sub, alertBanner: alert, stormTimer: 0, portalCharge: charge };
     },
     onInteract(id, player, value, flags, _monsters, helpers) {
-      if (id.startsWith('bat_') && !flags[id]) {
-        flags[id] = true;
-        helpers.giveBattery(player.id, 42);
-        return;
-      }
       if (id === 'siege_charger') {
         helpers.giveBattery(player.id, 60);
         helpers.emitFx('weld', [0, 1.2, -17]);

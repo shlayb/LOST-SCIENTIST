@@ -8,6 +8,106 @@ export class ProceduralAudio {
   private noiseBuffer: AudioBuffer | null = null;
   private ambientStarted = false;
   private gamelanTimer: number | null = null;
+  private volume = 1;
+
+  setVolume(v: number): void {
+    this.volume = v;
+    if (this.masterGain && this.ctx) this.masterGain.gain.setTargetAtTime(0.55 * v, this.ctx.currentTime, 0.05);
+  }
+
+  /** Pitched sweep with a fast attack. */
+  private tone(from: number, to: number, dur: number, gain: number, type: OscillatorType = 'sine', delay = 0): void {
+    if (!this.ctx || !this.masterGain) return;
+    const t = this.ctx.currentTime + delay;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(from, t);
+    o.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g);
+    g.connect(this.masterGain);
+    o.start(t);
+    o.stop(t + dur + 0.02);
+  }
+
+  /** Filtered noise burst. */
+  private hiss(freq: number, dur: number, gain: number, type: BiquadFilterType = 'bandpass', delay = 0): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const t = this.ctx.currentTime + delay;
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.noiseBuffer;
+    const f = this.ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = freq;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(gain, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(f);
+    f.connect(g);
+    g.connect(this.masterGain);
+    s.start(t, Math.random());
+    s.stop(t + dur);
+  }
+
+  playJump(): void {
+    this.hiss(700, 0.14, 0.22);
+  }
+  playLand(hard: boolean): void {
+    this.tone(hard ? 95 : 120, 45, 0.16, hard ? 0.5 : 0.28);
+    this.hiss(420, 0.12, hard ? 0.5 : 0.26, 'lowpass');
+  }
+  playPickup(): void {
+    this.tone(520, 540, 0.09, 0.16, 'triangle');
+    this.tone(780, 800, 0.14, 0.16, 'triangle', 0.07);
+  }
+  playSwap(): void {
+    this.hiss(1900, 0.07, 0.12);
+  }
+  playThrow(): void {
+    this.hiss(1100, 0.2, 0.3);
+  }
+  playDrink(): void {
+    for (let i = 0; i < 3; i++) this.tone(190 + i * 12, 330, 0.09, 0.22, 'sine', 0.22 + i * 0.19);
+  }
+  playApply(): void {
+    this.hiss(2400, 0.16, 0.16, 'bandpass', 0.15);
+    this.hiss(1700, 0.18, 0.16, 'bandpass', 0.42);
+  }
+  playHit(): void {
+    this.tone(240, 60, 0.2, 0.5, 'square');
+    this.hiss(900, 0.14, 0.5);
+  }
+  playBang(): void {
+    for (let i = 0; i < 9; i++) {
+      this.hiss(1600 + Math.random() * 900, 0.09, 0.75, 'highpass', i * 0.075 + Math.random() * 0.04);
+      this.tone(150, 50, 0.08, 0.4, 'square', i * 0.075);
+    }
+  }
+  playIgnite(): void {
+    this.hiss(3200, 1.3, 0.3, 'highpass');
+  }
+  playBlink(): void {
+    this.tone(260, 1500, 0.17, 0.24, 'sawtooth');
+    this.hiss(2600, 0.22, 0.25);
+  }
+  playRewind(): void {
+    for (let i = 0; i < 6; i++) this.tone(900 - i * 110, 1300 - i * 110, 0.08, 0.17, 'triangle', i * 0.06);
+  }
+  playShield(): void {
+    this.tone(130, 330, 0.5, 0.3, 'triangle');
+    this.tone(196, 495, 0.5, 0.2, 'triangle', 0.05);
+  }
+  playCloak(): void {
+    this.tone(700, 160, 0.6, 0.18);
+    this.hiss(800, 0.7, 0.22);
+  }
+  playZap(): void {
+    this.tone(1900, 180, 0.11, 0.2, 'sawtooth');
+    this.hiss(3000, 0.1, 0.3, 'highpass');
+  }
 
   init(): void {
     if (!this.ctx) {
@@ -15,7 +115,7 @@ export class ProceduralAudio {
       if (!AudioCtx) return;
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = 0.55;
+      this.masterGain.gain.value = 0.55 * this.volume;
       this.masterGain.connect(this.ctx.destination);
       this.noiseBuffer = this.createNoiseBuffer(2.0);
     }

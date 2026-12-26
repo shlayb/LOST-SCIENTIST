@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { MonsterKind, ROLE_META, ScientistRole } from '../net/protocol';
+import type { ItemId } from '../items/ItemDefs';
 import { Builder, roughen } from './Builder';
+import { buildItemModel } from './ItemModels';
 import { MAT } from './Landmarks';
 import { createGhostMaterial, createGlowMaterial, createSurfaceMaterial, GhostMaterial } from './SurfaceMaterial';
 
@@ -28,6 +30,9 @@ export interface ScientistAvatarRig {
   beamCone: THREE.Mesh;
   batteryMat: THREE.MeshBasicMaterial;
   walkPhase: number;
+  hand: THREE.Group;
+  heldId: ItemId | null;
+  bubble: THREE.Mesh | null;
 }
 
 export function buildScientistAvatarMesh(role: ScientistRole): ScientistAvatarRig {
@@ -84,6 +89,11 @@ export function buildScientistAvatarMesh(role: ScientistRole): ScientistAvatarRi
   }
   root.add(t.build(), leftLeg, rightLeg, leftArm, rightArm);
 
+  const hand = new THREE.Group();
+  hand.position.set(0.05, -0.58, -0.12);
+  hand.rotation.x = -1.1;
+  rightArm.add(hand);
+
   const batteryMat = createGlowMaterial(0x8fd694, 2.4);
   const bar = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.26, 0.02), batteryMat);
   bar.position.set(0, 1.14, 0.41);
@@ -135,7 +145,7 @@ export function buildScientistAvatarMesh(role: ScientistRole): ScientistAvatarRi
   headGroup.add(beamCone);
   root.add(headGroup);
 
-  return { root, headGroup, leftArm, rightArm, leftLeg, rightLeg, spotLight, spotTarget, beamCone, batteryMat, walkPhase: 0 };
+  return { root, headGroup, leftArm, rightArm, leftLeg, rightLeg, spotLight, spotTarget, beamCone, batteryMat, walkPhase: 0, hand, heldId: null, bubble: null };
 }
 
 export function updateScientistAvatarPose(
@@ -174,6 +184,31 @@ export function updateScientistAvatarPose(
   rig.rightArm.rotation.x = 0.12 + swing * 0.8;
 
   rig.batteryMat.color.setHex(batteryPct > 55 ? 0x8fd694 : batteryPct > 25 ? 0xffb347 : 0xff5038);
+}
+
+export function setHeldItem(rig: ScientistAvatarRig, id: ItemId | null): void {
+  if (id !== rig.heldId) {
+    rig.heldId = id;
+    rig.hand.clear();
+    if (id) rig.hand.add(buildItemModel(id));
+  }
+  // Raise the forearm to show what is carried
+  if (id) rig.rightArm.rotation.x = 0.95 + rig.rightArm.rotation.x * 0.25;
+}
+
+export function setStatusFx(rig: ScientistAvatarRig, timeSec: number, shield: boolean, cloak: boolean): void {
+  if (!shield && !cloak) {
+    if (rig.bubble) rig.bubble.visible = false;
+    return;
+  }
+  if (!rig.bubble) {
+    rig.bubble = new THREE.Mesh(new THREE.SphereGeometry(1, 36, 24), createGhostMaterial(0xffffff, 2.6, 0.03));
+    rig.bubble.position.y = 0.95;
+    rig.root.add(rig.bubble);
+  }
+  rig.bubble.visible = true;
+  rig.bubble.scale.set(0.95, 1.15, 0.95).multiplyScalar(1 + Math.sin(timeSec * 5) * 0.02);
+  (rig.bubble.material as GhostMaterial).uniforms.uColor.value.setHex(shield ? 0xff8a5a : 0x7fd89a);
 }
 
 // ---------------------------------------------------------------------------

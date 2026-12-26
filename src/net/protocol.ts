@@ -1,6 +1,26 @@
+import type { Inventory, ItemId } from '../items/ItemDefs';
+
 export type ScientistRole = 'physicist' | 'engineer' | 'biochemist' | 'archivist' | 'security';
 
-export type BackupToolType = 'none' | 'mini_emp' | 'portable_scanner' | 'med_spray';
+export type SkillId =
+  | 'scan'
+  | 'blink'
+  | 'overcharge'
+  | 'tesla'
+  | 'medmist'
+  | 'cloak'
+  | 'decoy'
+  | 'rewind'
+  | 'emp'
+  | 'shield';
+
+export interface SkillDefinition {
+  id: SkillId;
+  name: string;
+  desc: string;
+  batteryCost: number;
+  cooldownSec: number;
+}
 
 export interface RoleDefinition {
   id: ScientistRole;
@@ -8,11 +28,10 @@ export interface RoleDefinition {
   title: string;
   colorHex: number;
   cssColor: string;
-  gadgetName: string;
-  gadgetDesc: string;
+  /** Q and R, in that order. */
+  skills: [SkillDefinition, SkillDefinition];
   passiveDesc: string;
-  batteryCost: number;
-  cooldownSec: number;
+  startItems: ItemId[];
   maxBattery: number;
   maxStamina: number;
 }
@@ -21,70 +40,75 @@ export const ROLE_META: Record<ScientistRole, RoleDefinition> = {
   physicist: {
     id: 'physicist',
     codeName: 'DR. ARIS',
-    title: 'Quantum Physicist',
+    title: 'Fisikawan Kuantum',
     colorHex: 0x7fc4e6,
     cssColor: '#7fc4e6',
-    gadgetName: 'Chrono-Scanner',
-    gadgetDesc: 'Pulsa sonar 24m menandai komponen portal, log & monster menembus kabut (4.5 dtk).',
-    passiveDesc: 'Efek distorsi Time-Slip berkurang 35%.',
-    batteryCost: 8,
-    cooldownSec: 5,
+    skills: [
+      { id: 'scan', name: 'Chrono-Scanner', desc: 'Gelombang 28 m yang menandai misi, arsip, dan monster menembus dinding.', batteryCost: 8, cooldownSec: 8 },
+      { id: 'blink', name: 'Langkah Fase', desc: 'Melesat 8 m ke arah pandangan dalam sekejap.', batteryCost: 10, cooldownSec: 9 }
+    ],
+    passiveDesc: 'Distorsi waktu berkurang 35%',
+    startItems: ['scanner', 'crystal'],
     maxBattery: 100,
     maxStamina: 100
   },
   engineer: {
     id: 'engineer',
     codeName: 'IR. MAYA',
-    title: 'Field Engineer',
+    title: 'Teknisi Lapangan',
     colorHex: 0xf0894a,
     cssColor: '#f0894a',
-    gadgetName: 'Plasma Overcharger',
-    gadgetDesc: 'Isi baterai rekan terdekat (+22%) & percepat reparasi generator/pilon 2x lipat.',
-    passiveDesc: 'Kapasitas baterai kostum ekstra besar (125%).',
-    batteryCost: 6,
-    cooldownSec: 6,
+    skills: [
+      { id: 'overcharge', name: 'Plasma Overcharge', desc: 'Mengisi 28 baterai untukmu dan rekan dalam radius 7 m.', batteryCost: 0, cooldownSec: 24 },
+      { id: 'tesla', name: 'Menara Tesla', desc: 'Memasang menara yang menyetrum monster di radius 7 m selama 15 detik.', batteryCost: 22, cooldownSec: 26 }
+    ],
+    passiveDesc: 'Memperbaiki 2x lebih cepat, baterai 125',
+    startItems: ['crowbar', 'battery'],
     maxBattery: 125,
     maxStamina: 100
   },
   biochemist: {
     id: 'biochemist',
     codeName: 'DR. SARI',
-    title: 'Bio-Chemist',
+    title: 'Ahli Biokimia',
     colorHex: 0x8fc97a,
     cssColor: '#8fc97a',
-    gadgetName: 'Bio-Neutralizer & MedMist',
-    gadgetDesc: 'Pulihkan +38 HP tim sekitar, netralkan spora racun (10 dtk) & revive cepat.',
-    passiveDesc: 'Kebal racun spora Lembah/Rumah Kaca.',
-    batteryCost: 12,
-    cooldownSec: 9,
+    skills: [
+      { id: 'medmist', name: 'Kabut Medis', desc: 'Memulihkan 38 nyawa tim, membersihkan spora, dan membangunkan yang tumbang.', batteryCost: 14, cooldownSec: 16 },
+      { id: 'cloak', name: 'Kamuflase Spora', desc: 'Kamu dan rekan di dekatmu tak terdeteksi monster selama 7 detik.', batteryCost: 16, cooldownSec: 24 }
+    ],
+    passiveDesc: 'Kebal spora, membangunkan rekan 2,5x lebih cepat',
+    startItems: ['medkit', 'jamu'],
     maxBattery: 100,
     maxStamina: 105
   },
   archivist: {
     id: 'archivist',
     codeName: 'RAKA',
-    title: 'Archivist & Decoder',
+    title: 'Arsiparis',
     colorHex: 0xe8bc54,
     cssColor: '#e8bc54',
-    gadgetName: 'Holo-Decoder & Decoy',
-    gadgetDesc: 'Pasang suar suara (Audio Decoy) pengecoh Siren & tampilkan kode hint puzzle.',
-    passiveDesc: 'Membaca kode terenkripsi & meretas panel 2x lebih cepat.',
-    batteryCost: 10,
-    cooldownSec: 10,
+    skills: [
+      { id: 'decoy', name: 'Hologram Umpan', desc: 'Memasang kembaran hologram yang memancing semua monster selama 10 detik.', batteryCost: 10, cooldownSec: 14 },
+      { id: 'rewind', name: 'Putar Balik', desc: 'Kembali ke posisi dan nyawamu 4 detik yang lalu.', batteryCost: 14, cooldownSec: 18 }
+    ],
+    passiveDesc: 'Meretas 2x lebih cepat, bisa membaca petunjuk puzzle',
+    startItems: ['petasan', 'flare'],
     maxBattery: 100,
     maxStamina: 100
   },
   security: {
     id: 'security',
     codeName: 'BIMA',
-    title: 'Security & Recon',
+    title: 'Pengawal Recon',
     colorHex: 0xe2644c,
     cssColor: '#e2644c',
-    gadgetName: 'Flash-EMP Emitter',
-    gadgetDesc: 'Ledakan EMP radius 9m melumpuhkan Siren/Hound (5 dtk) & memukul mundur Stalker.',
-    passiveDesc: 'Stamina sprint +30% lebih tahan lama.',
-    batteryCost: 18,
-    cooldownSec: 13,
+    skills: [
+      { id: 'emp', name: 'Ledakan EMP', desc: 'Melumpuhkan monster 5 detik dalam radius 9 m dan mementalkan Stalker.', batteryCost: 18, cooldownSec: 15 },
+      { id: 'shield', name: 'Tameng Kinetik', desc: 'Menahan semua serangan selama 5 detik. Monster yang menyentuhmu terpental.', batteryCost: 16, cooldownSec: 22 }
+    ],
+    passiveDesc: 'Stamina 30% lebih besar',
+    startItems: ['emp', 'kopi'],
     maxBattery: 100,
     maxStamina: 130
   }
@@ -119,8 +143,14 @@ export interface PlayerNetState {
   stability: number;
   downed: boolean;
   downedTimer: number;
-  backupTool: BackupToolType;
   reviveProgress: number;
+  inv: Inventory;
+  /** Item currently in hand, so teammates can see it. */
+  held: ItemId | null;
+  /** Seconds left on active effects. */
+  cloak: number;
+  shield: number;
+  haste: number;
 }
 
 export type MonsterKind = 'echo' | 'siren' | 'stalker' | 'hound';
@@ -146,7 +176,58 @@ export interface PingMarker {
   expiresAt: number;
 }
 
+/** Something placed or thrown into the world with a limited life. */
+export interface DeployState {
+  id: string;
+  kind: 'tesla' | 'flare';
+  x: number;
+  y: number;
+  z: number;
+  timer: number;
+}
+
+export interface ProjectileState {
+  id: string;
+  item: ItemId;
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface DropState {
+  id: string;
+  item: ItemId;
+  n: number;
+  x: number;
+  y: number;
+  z: number;
+}
+
+export type FxKind =
+  | 'scan'
+  | 'emp'
+  | 'spray'
+  | 'weld'
+  | 'shriek'
+  | 'storm_horn'
+  | 'storm_hit'
+  | 'puzzle_ok'
+  | 'stalker_lock'
+  | 'blink'
+  | 'cloak'
+  | 'rewind'
+  | 'shield'
+  | 'zap'
+  | 'charge'
+  | 'bang'
+  | 'hit'
+  | 'ignite'
+  | 'pickup';
+
 export interface DecoyBeaconState {
+  /** Holograms draw every anomaly; firecrackers only the sound-hunting Siren. */
+  kind: 'holo' | 'petasan';
+  yaw: number;
   x: number;
   y: number;
   z: number;
@@ -165,6 +246,9 @@ export interface WorldSnapshot {
   stormTimer: number;
   portalCharge: number;
   decoys: DecoyBeaconState[];
+  deploys: DeployState[];
+  projectiles: ProjectileState[];
+  drops: DropState[];
 }
 
 export type NetMessage =
@@ -175,13 +259,16 @@ export type NetMessage =
   | { type: 'HOST_SET_STAGE'; stageIndex: number }
   | { type: 'LAUNCH_EXPEDITION'; stageIndex: number; collectedLogs: number[] }
   | { type: 'STAGE_TRANSITION'; stageIndex: number; collectedLogs: number[] }
-  | { type: 'CLIENT_INPUT'; x: number; y: number; z: number; yaw: number; pitch: number; flashlightOn: boolean; crouching: boolean; sprinting: boolean; noiseRadius: number }
+  | { type: 'CLIENT_INPUT'; x: number; y: number; z: number; yaw: number; pitch: number; flashlightOn: boolean; crouching: boolean; sprinting: boolean; noiseRadius: number; held: ItemId | null }
   | { type: 'WORLD_SNAPSHOT'; snapshot: WorldSnapshot }
   | { type: 'INTERACT_ACTION'; targetId: string; actionKind: 'instant' | 'complete_hold' | 'modal_submit'; value?: string | number }
   | { type: 'REVIVE_TICK'; targetPlayerId: string; dt: number; fastRevive: boolean }
-  | { type: 'GADGET_TRIGGER'; isBackup: boolean; origin: [number, number, number]; dir: [number, number, number] }
+  | { type: 'SKILL_TRIGGER'; slot: 0 | 1; origin: [number, number, number]; yaw: number; value?: number }
+  | { type: 'USE_ITEM'; slot: number; origin: [number, number, number]; dir: [number, number, number] }
+  | { type: 'DROP_ITEM'; slot: number; dir: [number, number, number] }
+  | { type: 'TAKE_DROP'; dropId: string }
   | { type: 'PING_WORLD'; senderName: string; x: number; y: number; z: number; label: string }
   | { type: 'RADIO_CHAT'; senderName: string; text: string; isMimic?: boolean; isSystem?: boolean }
-  | { type: 'FX_EVENT'; fx: 'scan' | 'emp' | 'spray' | 'weld' | 'shriek' | 'storm_horn' | 'storm_hit' | 'puzzle_ok' | 'stalker_lock'; pos: [number, number, number] }
+  | { type: 'FX_EVENT'; fx: FxKind; pos: [number, number, number] }
   | { type: 'STAGE_WIPE' }
   | { type: 'TRIGGER_ENDING'; endingId: 'A' | 'B' | 'C' };

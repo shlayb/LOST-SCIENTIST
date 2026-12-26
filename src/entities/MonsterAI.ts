@@ -49,6 +49,17 @@ export function createHostMonster(
   };
 }
 
+function chaseLure(m: HostMonster, to: { x: number; z: number }, speed: number, dt: number, physics: PhysicsWorld): void {
+  const dx = to.x - m.x;
+  const dz = to.z - m.z;
+  const d = Math.hypot(dx, dz);
+  if (d > 0.05) m.yaw = Math.atan2(-dx, -dz);
+  if (d < 1.1) return;
+  const mv = physics.resolveMove(m.x, m.z, m.x + (dx / d) * speed * dt, m.z + (dz / d) * speed * dt, m.y, 0.4);
+  m.x = mv.x;
+  m.z = mv.z;
+}
+
 export function simulateHostMonsters(
   dt: number,
   monsters: HostMonster[],
@@ -56,9 +67,12 @@ export function simulateHostMonsters(
   decoys: DecoyBeaconState[],
   physics: PhysicsWorld,
   ambientBright: boolean,
+  flares: { x: number; z: number }[],
   events: MonsterSimEvents
 ): void {
-  const activePlayers = players.filter((p) => !p.downed);
+  const activePlayers = players.filter((p) => !p.downed && p.cloak <= 0);
+  // Lighting still counts while cloaked: only the anomalies' own senses are fooled.
+  const lookers = players.filter((p) => !p.downed);
 
   for (let i = monsters.length - 1; i >= 0; i--) {
     const m = monsters[i];
@@ -75,7 +89,7 @@ export function simulateHostMonsters(
     let beamCount = 0;
     let observedByQuantumRule = false;
 
-    for (const p of activePlayers) {
+    for (const p of lookers) {
       const dx = m.x - p.x;
       const dy = (m.y + 1.2) - (p.y + (p.crouching ? 1.0 : 1.6));
       const dz = m.z - p.z;
@@ -104,6 +118,15 @@ export function simulateHostMonsters(
         }
       }
     }
+
+    for (const f of flares) {
+      const d = Math.hypot(f.x - m.x, f.z - m.z);
+      if (d < 6.5) observedByQuantumRule = true;
+      if (d < 5) beamCount++;
+    }
+
+    // Holograms draw anything nearby that chases on sight
+    const lure = decoys.find((d) => d.kind === 'holo' && Math.hypot(d.x - m.x, d.z - m.z) < 20);
 
     // ------------------------------------------------------------------
     // 1. TIME-ECHO (Residual human loop; explodes if touched or lit too long)
@@ -244,6 +267,10 @@ export function simulateHostMonsters(
       m.aiState = 'UNOBSERVED_SPRINT';
       let nearest: PlayerNetState | null = null;
       let bestD = Infinity;
+      if (lure) {
+        chaseLure(m, lure, 6.8, dt, physics);
+        continue;
+      }
       for (const p of activePlayers) {
         const d = Math.hypot(p.x - m.x, p.z - m.z);
         if (d < bestD) {
@@ -297,6 +324,10 @@ export function simulateHostMonsters(
       m.aiState = 'HUNT';
       let nearest: PlayerNetState | null = null;
       let bestD = Infinity;
+      if (lure) {
+        chaseLure(m, lure, beamCount > 0 ? 2.1 : 5.1, dt, physics);
+        continue;
+      }
       for (const p of activePlayers) {
         const d = Math.hypot(p.x - m.x, p.z - m.z);
         if (d < bestD) {

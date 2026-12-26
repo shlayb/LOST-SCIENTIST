@@ -127,6 +127,11 @@ export class CinematicRenderer {
     this.applySize();
   }
 
+  setFov(fov: number): void {
+    this.camera.fov = fov;
+    this.camera.updateProjectionMatrix();
+  }
+
   setQuality(q: GraphicsQuality): void {
     this.quality = q;
     this.applySize();
